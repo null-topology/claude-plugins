@@ -1,4 +1,4 @@
-# Task routing — as of 2026-11-18
+# Task routing — as of 2026-11-22
 
 Which model family to use for a class of work, by the task's complexity, and which family replaces it
 when it is unavailable. Each cell is computed from independent, published measurements: benchmarks run
@@ -13,16 +13,16 @@ review row.
 | Class | Hard | Normal | Simple |
 |---|---|---|---|
 | Implementation | `claude-fable-5-2` → `gpt-6.2-sol` → `gpt-6.1-sol` | `claude-fable-5-2` → `gpt-6.2-sol` → `gpt-6.2-astra` | `gpt-6.2-sol` → `gpt-6.2-astra` → `gpt-6.1-sol` |
-| Code review — find | `claude-opus-5-5` → `gpt-6.1-terra` → `gpt-6.1-sol` ¹ | `claude-opus-5-5` → `gpt-6.1-terra` → `gpt-6.1-sol` ¹ | `gpt-6.1-terra` → `gpt-6.1-sol` → `claude-fable-5-2` ¹ |
-| Code review — filter | `gpt-6.1-sol` → `gpt-6-astra` → `gpt-6.1-terra` ²,³ | `gpt-6.1-sol` → `gpt-6-astra` → `gpt-6-luna` ²,³ | `gpt-6-luna` → `gpt-6.1-sol` → `gpt-6.1-terra` ² |
-| Code review — overall | `gpt-6.1-terra` → `claude-opus-5-5` → `gpt-6.1-sol` ⁴ | `gpt-6.1-terra` → `gpt-6.1-sol` → `claude-fable-5-2` ⁴ | `gpt-6-luna` → `gpt-6.1-sol` → `gpt-6.1-terra` ⁴ |
-| Security review | `gpt-6.2-astra` → `gpt-6.2-sol` → `gpt-6.1-sol` | `gpt-6.2-astra` → `gpt-6.2-sol` → `gpt-6.1-sol` | `gpt-6-luna`* → `gpt-6.1-sol` → `gpt-6.2-sol` ⁵ |
-| Codebase Q&A | `claude-fable-5-2` → `gpt-6.1-sol` → `gpt-6-astra` ⁶,⁷ | `gpt-6.1-sol` → `claude-fable-5-2` → `gpt-6.2-astra` ⁶ | `gpt-6.2-sol` → `gpt-6.2-astra` → `gpt-6.1-sol` |
+| Code review — find | `claude-opus-5-5` → `gpt-6.2-astra` → `gpt-6.1-terra` | `gpt-6.2-astra` → `claude-opus-5-5` → `gpt-6.1-terra` | `gpt-6.1-terra` → `gpt-6.2-astra` → `gpt-6.2-sol` |
+| Code review — filter | `gpt-6.1-sol` → `gpt-6-astra` → `gpt-6.1-terra` ¹,² | `gpt-6.1-sol` → `gpt-6-astra` → `gpt-6-luna` ¹,² | `gpt-6-luna` → `gpt-6.2-sol` → `gpt-6.1-sol` |
+| Code review — overall | `gpt-6.1-terra` → `gpt-6.2-astra` → `claude-opus-5-5` | `gpt-6.1-terra` → `gpt-6.2-astra` → `gpt-6.2-sol` | `gpt-6.2-sol` → `gpt-6-luna` → `gpt-6.1-sol` |
+| Security review | `gpt-6.2-astra` → `gpt-6.2-sol` → `gpt-6.1-sol` | `gpt-6.2-astra` → `gpt-6.2-sol` → `gpt-6.1-sol` | `gpt-6-luna`* → `gpt-6.1-sol` → `gpt-6.2-sol` ³ |
+| Codebase Q&A | `claude-fable-5-2` → `gpt-6.1-sol` → `gpt-6-astra` ⁴,⁵ | `gpt-6.1-sol` → `claude-fable-5-2` → `gpt-6.2-astra` ⁴ | `gpt-6.2-sol` → `gpt-6.2-astra` → `gpt-6.1-sol` |
 | Terminal / infra | `gpt-6.2-astra` → `claude-sonnet-5-5` → `claude-fable-5-2` | `gpt-6.2-sol` → `gpt-6.2-astra` → `gpt-6-astra` | `gpt-6.2-sol` → `gpt-6.1-terra` → `gpt-6.1-sol` |
-| Refactoring | `gpt-6-astra` → `claude-sonnet-5-5` → `gpt-6.1-sol` ⁸,⁹ | `gpt-6.1-sol` → `gpt-6-astra` → `claude-sonnet-5-5` ⁸,⁹ | `gpt-6.1-sol` → `gpt-6-astra` → `claude-sonnet-5-5` ⁸,⁹ |
+| Refactoring | `gpt-6-astra` → `claude-sonnet-5-5` → `gpt-6.1-sol` ⁶,⁷ | `gpt-6.1-sol` → `gpt-6-astra` → `claude-sonnet-5-5` ⁶,⁷ | `gpt-6.1-sol` → `gpt-6-astra` → `claude-fable-5-2` ⁶,⁷ |
 | Tool workflows | `gpt-6.2-astra` → `claude-fable-5-2` → `gpt-6.2-sol` | `gpt-6.2-sol` → `gpt-6.2-astra` → `claude-fable-5-2` | `gpt-6.1-terra` → `gpt-6.2-sol` → `gpt-6.1-sol` |
-| Factual | `claude-fable-5-2` → `gpt-6-astra` → `claude-opus-5-5` ¹⁰ | `claude-fable-5-2` → `gpt-6.1-sol` → `gpt-6-astra` ¹⁰,¹¹ | `claude-haiku-5-5` → `gpt-6.1-terra` → `gpt-6.1-sol` ¹¹ |
-| Knowledge work | `claude-opus-5-5` → `claude-sonnet-5-5` → `claude-fable-5-2` | `claude-opus-5-5` → `claude-sonnet-5-5` → `claude-fable-5-1` ¹² | `gpt-6-luna` → `claude-haiku-5-5` → `gpt-6.1-sol` ¹³ |
+| Factual | `claude-fable-5-2` → `gpt-6-astra` → `claude-opus-5-5` ⁸ | `claude-fable-5-2` → `gpt-6.1-sol` → `gpt-6-astra` ⁸,⁹ | `claude-haiku-5-5` → `gpt-6.1-terra` → `gpt-6.1-sol` ⁹ |
+| Knowledge work | `claude-opus-5-5` → `claude-sonnet-5-5` → `claude-fable-5-2` | `claude-opus-5-5` → `claude-sonnet-5-5` → `claude-fable-5-1` ¹⁰ | `gpt-6-luna` → `claude-haiku-5-5` → `gpt-6.1-sol` ¹¹ |
 | General | `claude-fable-5-2` → `gpt-6.2-astra` → `gpt-6.2-sol` | `gpt-6.2-astra` → `claude-fable-5-2` → `gpt-6.2-sol` | `gpt-6.2-sol` → `gpt-6.1-terra` → `gpt-6.1-sol` |
 
 ## Anthropic only
@@ -31,15 +31,15 @@ review row.
 |---|---|---|---|
 | Implementation | `claude-fable-5-2` → `claude-opus-5-5` → `claude-sonnet-5-5` | `claude-fable-5-2` → `claude-opus-5-5` → `claude-sonnet-5-5` | `claude-fable-5-2` → `claude-sonnet-5-5` → `claude-opus-5-5` |
 | Code review — find | `claude-opus-5-5` → `claude-fable-5-2` | `claude-opus-5-5` → `claude-fable-5-2` | `claude-fable-5-2` → `claude-opus-5-5` |
-| Code review — filter | `claude-fable-5-2` → `claude-opus-5-5` ¹⁴ | `claude-fable-5-2` → `claude-opus-5-5` ¹⁴ | `claude-fable-5-2` |
+| Code review — filter | `claude-fable-5-2` → `claude-opus-5-5` ¹² | `claude-fable-5-2` → `claude-opus-5-5` ¹² | `claude-fable-5-2` |
 | Code review — overall | `claude-opus-5-5` → `claude-fable-5-2` | `claude-fable-5-2` → `claude-opus-5-5` | `claude-fable-5-2` → `claude-opus-5-5` |
-| Security review | `claude-sonnet-5-5` → `claude-opus-5-5` ¹⁵ | `claude-sonnet-5-5` → `claude-opus-5-5` ¹⁶ | `claude-sonnet-5-5` → `claude-opus-5-5` ¹⁷ |
-| Codebase Q&A | `claude-fable-5-2` → `claude-haiku-5-5` ¹⁸ | `claude-fable-5-2` → `claude-haiku-5-5` ¹⁸ | `claude-fable-5-2` |
+| Security review | `claude-sonnet-5-5` → `claude-opus-5-5` ¹³ | `claude-sonnet-5-5` → `claude-opus-5-5` ¹⁴ | `claude-sonnet-5-5` → `claude-opus-5-5` ¹⁵ |
+| Codebase Q&A | `claude-fable-5-2` → `claude-haiku-5-5` ¹⁶ | `claude-fable-5-2` → `claude-haiku-5-5` ¹⁶ | `claude-fable-5-2` |
 | Terminal / infra | `claude-sonnet-5-5` → `claude-fable-5-2` → `claude-opus-5-5` | `claude-opus-5-5` → `claude-fable-5-2` → `claude-sonnet-5-5` | `claude-sonnet-5-5` → `claude-opus-5-5` → `claude-fable-5-2` |
-| Refactoring | `claude-sonnet-5-5` → `claude-haiku-5-5` ¹⁹ | `claude-sonnet-5-5` → `claude-haiku-5-5` ¹⁹ | `claude-sonnet-5-5` |
+| Refactoring | `claude-sonnet-5-5` → `claude-fable-5-2` → `claude-haiku-5-5` ¹⁷ | `claude-sonnet-5-5` → `claude-fable-5-2` → `claude-haiku-5-5` ¹⁷ | `claude-fable-5-2` → `claude-sonnet-5-5` |
 | Tool workflows | `claude-fable-5-2` → `claude-sonnet-5-5` → `claude-opus-5-5` | `claude-fable-5-2` → `claude-sonnet-5-5` → `claude-opus-5-5` | `claude-sonnet-5-5` → `claude-opus-5-5` → `claude-fable-5-2` |
 | Factual | `claude-fable-5-2` → `claude-opus-5-5` → `claude-sonnet-5-5` | `claude-fable-5-2` → `claude-opus-5-5` → `claude-sonnet-5-5` | `claude-haiku-5-5` → `claude-sonnet-5-5` → `claude-opus-5-5` |
-| Knowledge work | `claude-opus-5-5` → `claude-sonnet-5-5` → `claude-fable-5-2` | `claude-opus-5-5` → `claude-sonnet-5-5` → `claude-fable-5-1` ¹² | `claude-haiku-5-5` → `claude-sonnet-5-5` → `claude-opus-5-5` |
+| Knowledge work | `claude-opus-5-5` → `claude-sonnet-5-5` → `claude-fable-5-2` | `claude-opus-5-5` → `claude-sonnet-5-5` → `claude-fable-5-1` ¹⁰ | `claude-haiku-5-5` → `claude-sonnet-5-5` → `claude-opus-5-5` |
 | General | `claude-fable-5-2` → `claude-opus-5-5` → `claude-sonnet-5-5` | `claude-fable-5-2` → `claude-opus-5-5` → `claude-sonnet-5-5` | `claude-sonnet-5-5` → `claude-opus-5-5` → `claude-fable-5-2` |
 
 ## How to read
@@ -94,33 +94,31 @@ judges only, and both of its signals also feed the general Index.
 
 ## Notes
 
-¹ Code review — find: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which is not measured by this class's sources.
-² Code review — filter: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which is not measured by this class's sources.
-³ Code review — filter: `gpt-6-astra` stands in for its successor `gpt-6.2-astra`, which is not measured by this class's sources.
-⁴ Code review — overall: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which is not measured by this class's sources.
-⁵ Security review: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which ranks lower under this column's rule.
-⁶ Codebase Q&A: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which ranks lower under this column's rule.
-⁷ Codebase Q&A: `gpt-6-astra` stands in for its successor `gpt-6.2-astra`, which ranks lower under this column's rule.
-⁸ Refactoring: `gpt-6-astra` stands in for its successor `gpt-6.2-astra`, which is not measured by this class's sources.
-⁹ Refactoring: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which is not measured by this class's sources.
-¹⁰ Factual: `gpt-6-astra` stands in for its successor `gpt-6.2-astra`, which ranks lower under this column's rule.
-¹¹ Factual: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which ranks lower under this column's rule.
-¹² Knowledge work: `claude-fable-5-1` stands in for its successor `claude-fable-5-2`, which ranks lower under this column's rule.
-¹³ Knowledge work: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which ranks lower under this column's rule.
-¹⁴ Code review — filter: `claude-opus-5-5@xhigh` does not meet the class gate (precision ≥ 85%: 83.2).
-¹⁵ Security review: `claude-opus-5-5@max` does not meet the class gate (DeepSecBench precision ≥ 85%: 81).
-¹⁶ Security review: no Normal pick in the Anthropic only scenario; the chain of the column to its left applies.
-¹⁷ Security review: no Simple pick in the Anthropic only scenario; the chain of the column to its left applies.
-¹⁸ Codebase Q&A: `claude-haiku-5-5@max` does not meet the class gate (SWE-Atlas-QnA ≥ 40%: 34).
-¹⁹ Refactoring: `claude-haiku-5-5@max` does not meet the class gate (score < 0.30).
+¹ Code review — filter: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which ranks lower under this column's rule.
+² Code review — filter: `gpt-6-astra` stands in for its successor `gpt-6.2-astra`, which ranks lower under this column's rule.
+³ Security review: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which ranks lower under this column's rule.
+⁴ Codebase Q&A: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which ranks lower under this column's rule.
+⁵ Codebase Q&A: `gpt-6-astra` stands in for its successor `gpt-6.2-astra`, which ranks lower under this column's rule.
+⁶ Refactoring: `gpt-6-astra` stands in for its successor `gpt-6.2-astra`, which is not measured by this class's sources.
+⁷ Refactoring: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which is not measured by this class's sources.
+⁸ Factual: `gpt-6-astra` stands in for its successor `gpt-6.2-astra`, which ranks lower under this column's rule.
+⁹ Factual: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which ranks lower under this column's rule.
+¹⁰ Knowledge work: `claude-fable-5-1` stands in for its successor `claude-fable-5-2`, which ranks lower under this column's rule.
+¹¹ Knowledge work: `gpt-6.1-sol` stands in for its successor `gpt-6.2-sol`, which ranks lower under this column's rule.
+¹² Code review — filter: `claude-opus-5-5@xhigh` does not meet the class gate (precision ≥ 85%: 83.2).
+¹³ Security review: `claude-opus-5-5@max` does not meet the class gate (DeepSecBench precision ≥ 85%: 81).
+¹⁴ Security review: no Normal pick in the Anthropic only scenario; the chain of the column to its left applies.
+¹⁵ Security review: no Simple pick in the Anthropic only scenario; the chain of the column to its left applies.
+¹⁶ Codebase Q&A: `claude-haiku-5-5@max` does not meet the class gate (SWE-Atlas-QnA ≥ 40%: 34).
+¹⁷ Refactoring: `claude-haiku-5-5@max` does not meet the class gate (score < 0.30).
 
 ## Cross-checks
 
 Signals from sources other than the class's primary source, ranked the same way and not scored. A cross-check that disagrees with a pick is a reason to read the class's evidence, not to change the pick.
 
-- Implementation (primary: aa): cognition · frontiercode · main score (7 variants) ranks first `claude-opus-5-5@medium`, `gpt-6-astra@max`, `claude-sonnet-5-5@xhigh`, `claude-fable-5-1@medium`, `gpt-6.1-sol@medium`, `claude-haiku-5-5@max`; epoch · mirrorcode · best score (12 variants) ranks first `claude-sonnet-5-5@max`, `claude-opus-5-5@max`, `claude-fable-5-1@max`, `claude-haiku-5-5@max`, `claude-opus-5-5@high`, `gpt-6.1-terra@max`, `claude-fable-5-1@high`; frontierswe · frontierswe · score (6 variants) ranks first `claude-fable-5-2@max`, `gpt-6-astra@max`, `claude-opus-5-5@max`, `claude-sonnet-5-5@max`; vals · programbench · fully resolved (5 variants) ranks first `claude-sonnet-5-5@max`, `gpt-6-astra@max`; vals · vcb 1-100 v1.1 · accuracy (3 variants) ranks first `gpt-6.2-astra@max`; vals · vibe code bench v1.1 · accuracy (11 variants) ranks first `claude-fable-5-2@high`, `claude-sonnet-5-5@max`, `claude-haiku-5-5@max`, `claude-opus-5-5@max`, `claude-fable-5-1@max`, `gpt-6.2-astra@max`, `gpt-6-astra@max`, `gpt-6.1-sol@max`.
-- Terminal / infra (primary: aa): vals · terminal-bench 4.0 · accuracy (9 variants) ranks first `claude-fable-5-2@high`, `claude-sonnet-5-5@max`, `gpt-6.2-astra@max`, `gpt-6.2-sol@max`.
-- Tool workflows (primary: aa): mercor · apex-agents · pass@1 (9 variants) ranks first `claude-sonnet-5-5@max`, `claude-opus-5-5@max`, `gpt-6.1-terra@max`, `gpt-6.1-sol@max`.
+- Implementation (primary: aa): cognition · frontiercode · main score (7 variants) ranks first `claude-opus-5-5@medium`, `gpt-6-astra@max`, `claude-sonnet-5-5@xhigh`, `claude-fable-5-1@medium`, `gpt-6.1-sol@medium`, `claude-haiku-5-5@max`; epoch · mirrorcode · best score (12 variants) ranks first `claude-sonnet-5-5@max`, `claude-opus-5-5@max`, `claude-fable-5-1@max`, `claude-haiku-5-5@max`, `claude-opus-5-5@high`, `gpt-6.1-terra@max`, `claude-fable-5-1@high`; frontierswe · frontierswe · score (6 variants) ranks first `claude-fable-5-2@max`, `gpt-6-astra@max`, `claude-opus-5-5@max`, `claude-sonnet-5-5@max`; vals · programbench · fully resolved (8 variants) ranks first `claude-fable-5-2@high`, `claude-opus-5-5@max`; vals · vcb 1-100 v1.1 · accuracy (3 variants) ranks first `gpt-6.2-astra@max`, `gpt-6.2-sol@max`; vals · vibe code bench v1.1 · accuracy (11 variants) ranks first `claude-fable-5-2@high`, `claude-sonnet-5-5@max`, `claude-haiku-5-5@max`, `claude-opus-5-5@max`, `claude-fable-5-1@max`, `gpt-6.2-astra@max`, `gpt-6-astra@max`, `gpt-6.1-sol@max`.
+- Terminal / infra (primary: aa): vals · terminal-bench 4.0 · accuracy (11 variants) ranks first `claude-fable-5-2@high`, `claude-sonnet-5-5@max`, `gpt-6.2-astra@max`, `gpt-6.2-sol@max`.
+- Tool workflows (primary: aa): mercor · apex-agents · pass@1 (11 variants) ranks first `claude-sonnet-5-5@max`, `claude-opus-5-5@max`, `gpt-6.2-astra@max`, `gpt-6.1-terra@max`, `gpt-6.2-sol@max`.
 
 ## Anomalies
 

@@ -139,8 +139,9 @@ line and decline the tool, 2 runs of 2, even with the tool named in its brief. T
 tells every fleet agent, of either vendor, to deliver the final report, blockers included, through
 `SubagentHandback` whenever that tool exists, loading it with ToolSearch when it is deferred, and
 reads the built-in line as carried out by that call; without the tool, the report is the final
-message. Whether the body line changes the outcome at low effort is not yet measured. Built-in
-agents do not get this line.
+message. With the body line, GPT-6.2 Sol at effort low delivered its report through the tool in
+one trial of one (2026-11-22), with a brief that did not name the tool; one trial is not a rate.
+Built-in agents do not get this line.
 
 The guard is not in the agent files either, and not by choice: `hooks:` in the frontmatter of
 an agent shipped by a plugin is ignored (the loader says so at startup). The plugin's own

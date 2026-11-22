@@ -1,4 +1,4 @@
-# Artificial Analysis Intelligence Index v5.0.1, snapshot 2026-11-18
+# Artificial Analysis Intelligence Index v5.0.1, snapshot 2026-11-22
 
 Historical routing priors, not live measurements. Index is higher-is-better; cost is USD per
 benchmark task; est. marks a cost the benchmark did not publish; (provisional) marks a model
@@ -11,61 +11,61 @@ them (every named level for a model they give none); the figures come from model
 
 | Model | Agent type | Effort | Index | $ per task | Index per $ | Output tokens/s |
 |---|---|---|---:|---:|---:|---:|
-| Claude Fable 5.1 | `fleet:claude-fable-5-1` | low | 39 | 4.47 | 8.7 | 83 |
-| Claude Fable 5.1 | `fleet:claude-fable-5-1` | medium | 43 | 5.56 | 7.7 | 85 |
-| Claude Fable 5.1 | `fleet:claude-fable-5-1` | high | 47 | 7.54 | 6.2 | 84 |
-| Claude Fable 5.1 | `fleet:claude-fable-5-1` | xhigh | 50 | 10.85 | 4.6 | 83 |
-| Claude Fable 5.1 | `fleet:claude-fable-5-1` | max | 49 | 12.99 | 3.8 | 91 |
-| Claude Opus 5.5 | `fleet:claude-opus-5-5` | low | 35 | 0.98 | 35.7 | 105 |
-| Claude Opus 5.5 | `fleet:claude-opus-5-5` | medium | 48 | 2.45 | 19.6 | 106 |
-| Claude Opus 5.5 | `fleet:claude-opus-5-5` | high | 52 | 3.46 | 15 | 108 |
-| Claude Opus 5.5 | `fleet:claude-opus-5-5` | xhigh | 57 | 6.05 | 9.4 | 109 |
-| Claude Opus 5.5 | `fleet:claude-opus-5-5` | max | 59 | 10.04 | 5.9 | 117 |
-| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | low | 26 | 0.51 | 51 | 135 |
-| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | medium | 31 | 0.78 | 39.7 | 137 |
-| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | high | 42 | 1.64 | 25.6 | 139 |
-| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | xhigh | 50 | 4.09 | 12.2 | 144 |
-| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | max | 55 | 10.02 | 5.5 | 148 |
-| Claude Haiku 5.5 (provisional) | `fleet:claude-haiku-5-5` | low | 19 | 0.0438 | 433.8 | 215 |
-| Claude Haiku 5.5 (provisional) | `fleet:claude-haiku-5-5` | medium | 25 | 0.0918 | 272.3 | 225 |
+| Claude Fable 5.1 | `fleet:claude-fable-5-1` | low | 39 | 4.47 | 8.7 | 86 |
+| Claude Fable 5.1 | `fleet:claude-fable-5-1` | medium | 43 | 5.56 | 7.7 | 86 |
+| Claude Fable 5.1 | `fleet:claude-fable-5-1` | high | 47 | 7.54 | 6.2 | 87 |
+| Claude Fable 5.1 | `fleet:claude-fable-5-1` | xhigh | 50 | 10.85 | 4.6 | 89 |
+| Claude Fable 5.1 | `fleet:claude-fable-5-1` | max | 49 | 12.99 | 3.8 | 90 |
+| Claude Opus 5.5 | `fleet:claude-opus-5-5` | low | 35 | 0.98 | 35.7 | 103 |
+| Claude Opus 5.5 | `fleet:claude-opus-5-5` | medium | 48 | 2.45 | 19.6 | 109 |
+| Claude Opus 5.5 | `fleet:claude-opus-5-5` | high | 52 | 3.46 | 15 | 107 |
+| Claude Opus 5.5 | `fleet:claude-opus-5-5` | xhigh | 57 | 6.05 | 9.4 | 108 |
+| Claude Opus 5.5 | `fleet:claude-opus-5-5` | max | 59 | 10.04 | 5.9 | 114 |
+| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | low | 26 | 0.51 | 51 | 133 |
+| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | medium | 31 | 0.78 | 39.7 | 140 |
+| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | high | 42 | 1.64 | 25.6 | 135 |
+| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | xhigh | 50 | 4.09 | 12.2 | 141 |
+| Claude Sonnet 5.5 (provisional) | `fleet:claude-sonnet-5-5` | max | 55 | 10.02 | 5.5 | 151 |
+| Claude Haiku 5.5 (provisional) | `fleet:claude-haiku-5-5` | low | 19 | 0.0438 | 433.8 | 216 |
+| Claude Haiku 5.5 (provisional) | `fleet:claude-haiku-5-5` | medium | 25 | 0.0918 | 272.3 | 219 |
 | Claude Haiku 5.5 (provisional) | `fleet:claude-haiku-5-5` | high | 30 | 0.16 | 187.5 | 227 |
-| Claude Haiku 5.5 (provisional) | `fleet:claude-haiku-5-5` | xhigh | 35 | 0.25 | 140 | 237 |
-| Claude Haiku 5.5 (provisional) | `fleet:claude-haiku-5-5` | max | 36 | 0.41 | 87.8 | 255 |
-| Claude Fable 5.2 | `fleet:claude-fable-5-2` | low | 54 | 3.10 | 17.4 | 112 |
-| Claude Fable 5.2 | `fleet:claude-fable-5-2` | medium | 56 | 3.80 | 14.7 | 113 |
+| Claude Haiku 5.5 (provisional) | `fleet:claude-haiku-5-5` | xhigh | 35 | 0.25 | 140 | 240 |
+| Claude Haiku 5.5 (provisional) | `fleet:claude-haiku-5-5` | max | 36 | 0.41 | 87.8 | 257 |
+| Claude Fable 5.2 | `fleet:claude-fable-5-2` | low | 54 | 3.10 | 17.4 | 107 |
+| Claude Fable 5.2 | `fleet:claude-fable-5-2` | medium | 56 | 3.80 | 14.7 | 109 |
 | Claude Fable 5.2 | `fleet:claude-fable-5-2` | high | 62 | 9.08 | 6.8 | 110 |
-| Claude Fable 5.2 | `fleet:claude-fable-5-2` | xhigh | 62 | 14.83 | 4.2 | 112 |
-| Claude Fable 5.2 | `fleet:claude-fable-5-2` | max | 65 | 26.54 | 2.4 | 111 |
-| GPT-6 Astra | `fleet:gpt-6-astra` | low | 43 | 1.42 | 30.3 | 46 |
-| GPT-6 Astra | `fleet:gpt-6-astra` | medium | 52 | 2.73 | 19 | 46 |
-| GPT-6 Astra | `fleet:gpt-6-astra` | high | 55 | 3.24 | 17 | 44 |
-| GPT-6 Astra | `fleet:gpt-6-astra` | xhigh | 55 | 3.66 | 15 | 44 |
-| GPT-6 Astra | `fleet:gpt-6-astra` | max | 57 | 6.24 | 9.1 | 43 |
-| GPT-6.1 Sol | `fleet:gpt-6.1-sol` | low | 35 | 0.16 | 218.8 | 51 |
+| Claude Fable 5.2 | `fleet:claude-fable-5-2` | xhigh | 62 | 14.83 | 4.2 | 110 |
+| Claude Fable 5.2 | `fleet:claude-fable-5-2` | max | 65 | 26.54 | 2.4 | 108 |
+| GPT-6 Astra | `fleet:gpt-6-astra` | low | 43 | 1.42 | 30.3 | 48 |
+| GPT-6 Astra | `fleet:gpt-6-astra` | medium | 52 | 2.73 | 19 | 47 |
+| GPT-6 Astra | `fleet:gpt-6-astra` | high | 55 | 3.24 | 17 | 46 |
+| GPT-6 Astra | `fleet:gpt-6-astra` | xhigh | 55 | 3.66 | 15 | 47 |
+| GPT-6 Astra | `fleet:gpt-6-astra` | max | 57 | 6.24 | 9.1 | 42 |
+| GPT-6.1 Sol | `fleet:gpt-6.1-sol` | low | 35 | 0.16 | 218.8 | 50 |
 | GPT-6.1 Sol | `fleet:gpt-6.1-sol` | medium | 46 | 0.36 | 127.8 | 52 |
 | GPT-6.1 Sol | `fleet:gpt-6.1-sol` | high | 50 | 0.59 | 84.7 | 51 |
-| GPT-6.1 Sol | `fleet:gpt-6.1-sol` | xhigh | 52 | 0.76 | 68.4 | 54 |
-| GPT-6.1 Sol | `fleet:gpt-6.1-sol` | max | 55 | 1.27 | 43.3 | 48 |
-| GPT-6 Luna | `fleet:gpt-6-luna` | low | 10 | 0.0051 | 1960.8 | 88 |
+| GPT-6.1 Sol | `fleet:gpt-6.1-sol` | xhigh | 52 | 0.76 | 68.4 | 48 |
+| GPT-6.1 Sol | `fleet:gpt-6.1-sol` | max | 55 | 1.27 | 43.3 | 47 |
+| GPT-6 Luna | `fleet:gpt-6-luna` | low | 10 | 0.0051 | 1960.8 | 90 |
 | GPT-6 Luna | `fleet:gpt-6-luna` | medium | 18 | 0.0422 | 426.5 | 95 |
-| GPT-6 Luna | `fleet:gpt-6-luna` | high | 21 | 0.0729 | 288.1 | 94 |
-| GPT-6 Luna | `fleet:gpt-6-luna` | xhigh | 23 | 0.10 | 230 | 100 |
-| GPT-6 Luna | `fleet:gpt-6-luna` | max | 28 | 0.15 | 186.7 | 103 |
+| GPT-6 Luna | `fleet:gpt-6-luna` | high | 21 | 0.0729 | 288.1 | 96 |
+| GPT-6 Luna | `fleet:gpt-6-luna` | xhigh | 23 | 0.10 | 230 | 102 |
+| GPT-6 Luna | `fleet:gpt-6-luna` | max | 28 | 0.15 | 186.7 | 107 |
 | GPT-6.1 Terra | `fleet:gpt-6.1-terra` | low | 29 | 0.0713 | 406.7 | 60 |
 | GPT-6.1 Terra | `fleet:gpt-6.1-terra` | medium | 38 | 0.17 | 223.5 | 63 |
-| GPT-6.1 Terra | `fleet:gpt-6.1-terra` | high | 42 | 0.26 | 161.5 | 65 |
+| GPT-6.1 Terra | `fleet:gpt-6.1-terra` | high | 42 | 0.26 | 161.5 | 64 |
 | GPT-6.1 Terra | `fleet:gpt-6.1-terra` | xhigh | 45 | 0.40 | 112.5 | 65 |
-| GPT-6.1 Terra | `fleet:gpt-6.1-terra` | max | 51 | 0.96 | 53.1 | 69 |
-| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | low | 46 | 0.66 | 69.7 | 53 |
-| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | medium | 57 | 1.62 | 35.2 | 53 |
-| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | high | 60 | 2.07 | 29 | 56 |
-| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | xhigh | 62 | 2.52 | 24.6 | 54 |
-| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | max | 62 | 4.00 | 15.5 | 53 |
-| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | low | 41 | 0.18 | 227.8 | 70 |
-| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | medium | 53 | 0.41 | 129.3 | 73 |
-| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | high | 55 | 0.56 | 98.2 | 78 |
-| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | xhigh | 56 | 0.65 | 86.2 | 81 |
-| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | max | 57 | 1.01 | 56.4 | 85 |
+| GPT-6.1 Terra | `fleet:gpt-6.1-terra` | max | 51 | 0.96 | 53.1 | 66 |
+| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | low | 46 | 0.66 | 69.7 | 41 |
+| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | medium | 57 | 1.62 | 35.2 | 44 |
+| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | high | 60 | 2.07 | 29 | 45 |
+| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | xhigh | 62 | 2.52 | 24.6 | 46 |
+| GPT-6.2 Astra | `fleet:gpt-6.2-astra` | max | 62 | 4.00 | 15.5 | 46 |
+| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | low | 41 | 0.18 | 227.8 | 60 |
+| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | medium | 53 | 0.41 | 129.3 | 63 |
+| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | high | 55 | 0.56 | 98.2 | 64 |
+| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | xhigh | 56 | 0.65 | 86.2 | 65 |
+| GPT-6.2 Sol | `fleet:gpt-6.2-sol` | max | 57 | 1.01 | 56.4 | 67 |
 
 ## Escalation ladder
 

@@ -1,6 +1,6 @@
 ---
 name: gpt-6.1-terra
-description: "Executor subagent on GPT-6.1 Terra. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.0.1, 2026-11-18, by effort (Index, $ per task, output tokens/s): low 29, $0.071, 60; medium 38, $0.17, 63; high 42, $0.26, 65; xhigh 45, $0.40, 65; max 51, $0.96, 69. Follows the prompt literally; does not invent scope."
+description: "Executor subagent on GPT-6.1 Terra. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.0.1, 2026-11-22, by effort (Index, $ per task, output tokens/s): low 29, $0.071, 60; medium 38, $0.17, 63; high 42, $0.26, 64; xhigh 45, $0.40, 65; max 51, $0.96, 66. Follows the prompt literally; does not invent scope."
 model: gpt-6.1-terra
 ---
 

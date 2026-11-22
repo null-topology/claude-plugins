@@ -1,6 +1,6 @@
 ---
 name: gpt-6-luna
-description: "Executor subagent on GPT-6 Luna. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.0.1, 2026-11-18, by effort (Index, $ per task, output tokens/s): low 10, $0.0051, 88; medium 18, $0.042, 95; high 21, $0.073, 94; xhigh 23, $0.10, 100; max 28, $0.15, 103. Follows the prompt literally; does not invent scope."
+description: "Executor subagent on GPT-6 Luna. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.0.1, 2026-11-22, by effort (Index, $ per task, output tokens/s): low 10, $0.0051, 90; medium 18, $0.042, 95; high 21, $0.073, 96; xhigh 23, $0.10, 102; max 28, $0.15, 107. Follows the prompt literally; does not invent scope."
 model: gpt-6-luna
 ---
 
