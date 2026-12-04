@@ -240,6 +240,67 @@ describe('redeem: approve and deliver', () => {
     });
   }
 
+  for (const stage of ['received', 'delivered'] as const) {
+    test(`a CLI that stays connected but never acks ${stage} times out: ticket used, mask kept, socket closed, broker idles out`, async () => {
+      const l = logged();
+      const { h, w, path } = await setup({ log: l.log, ackTimeoutMs: 150, idleMs: 300 });
+      const [id = ''] = await issue(path);
+      running(h.stateDir, 'make deploy');
+      const { socket, lines } = await redeemOpen(path, id);
+      await waitFor('the window', () => w.shown.length === 1);
+      w.shown[0]?.answer('approve');
+      assert.deepEqual(parseResponse((await lines.next()) ?? '', 'redeem'), { ok: true, op: 'redeem', value: TOKEN_VALUE });
+      if (stage === 'delivered') socket.write(encodeAck('received'));
+      // The test's CLI neither acks nor closes: only the broker can end the connection.
+      await once(socket, 'close');
+      await waitFor('the redeem to end', l.redeemEnded);
+      const ended = l.logs.filter((e) => e.event === 'request' && e.op === 'redeem');
+      assert.deepEqual(ended.map((e) => e.result), ['ack_timeout']);
+      assert.equal(await maskChanged(path, id), true, 'the mask stays armed');
+      // The value may have reached the command: the ticket is terminal, never redeemable again.
+      assert.equal(failure(await call(path, redeemRequest(id))), 'used');
+      assert.equal(w.shown.length, 1, 'no second window');
+      await pause(400);
+      assert.deepEqual(h.exits, [], 'the mask keeps the broker past its idle window');
+      // With the mask released no live ticket or mask is left; the idle exit also needs the connection
+      // count back at 0, so it proves the timed-out connection was let go.
+      assert.equal(await releaseResult(path, id), 'unmasked');
+      await waitFor('the idle exit', () => h.exits.length === 1);
+      assert.deepEqual(h.exits, [0]);
+    });
+  }
+
+  test('an ack trickled in byte by byte still times out: the deadline is absolute, not inactivity', async () => {
+    const l = logged();
+    const { h, w, path } = await setup({ log: l.log, ackTimeoutMs: 300 });
+    const [id = ''] = await issue(path);
+    running(h.stateDir, 'make deploy');
+    const { socket, lines } = await redeemOpen(path, id);
+    // A write racing the broker's close may fail; the test reads the close, not the write.
+    socket.on('error', () => {});
+    await waitFor('the window', () => w.shown.length === 1);
+    w.shown[0]?.answer('approve');
+    assert.deepEqual(parseResponse((await lines.next()) ?? '', 'redeem'), { ok: true, op: 'redeem', value: TOKEN_VALUE });
+    const closed = once(socket, 'close');
+    // A partial ack line, one byte every 25 ms: never a newline, never 300 ms quiet.
+    const partial = encodeAck('received').replace('\n', '');
+    let sent = 0;
+    const drip = setInterval(() => {
+      if (socket.destroyed) return;
+      socket.write(partial[sent % partial.length] ?? ' ');
+      sent += 1;
+    }, 25);
+    try {
+      await closed;
+    } finally {
+      clearInterval(drip);
+    }
+    assert.ok(sent >= 3, `several bytes arrived before the deadline (${sent})`);
+    await waitFor('the redeem to end', l.redeemEnded);
+    assert.deepEqual(l.logs.filter((e) => e.op === 'redeem').map((e) => e.result), ['ack_timeout']);
+    assert.equal(failure(await call(path, redeemRequest(id))), 'used');
+  });
+
   test('a marker that cannot be written fails the redeem: nothing is sent and the ticket is unused again', async () => {
     const { h, w, path } = await setup();
     const [id = ''] = await issue(path);
@@ -602,7 +663,10 @@ describe('redeem: end_session', () => {
     test(`after the value left, while ${stage}, then ${ending}: the redeem ends cleanly and arms no expiry`, async () => {
       const clock = new TrackingClock();
       const l = logged();
-      const { h, w, path } = await setup({ clock, log: l.log });
+      const ackTimeoutMs = 3_600_001;
+      const { h, w, path } = await setup({ clock, log: l.log, ackTimeoutMs });
+      /** Timers other than the deadline of the ack read in progress. */
+      const expiries = (): number => [...clock.pending.values()].filter((p) => p.ms !== ackTimeoutMs).length;
       const [id = ''] = await issue(path);
       running(h.stateDir, 'make deploy');
       const { socket, lines } = await redeemOpen(path, id);
@@ -614,7 +678,7 @@ describe('redeem: end_session', () => {
         await pause(50);
       }
       assert.deepEqual(await call(path, { v, op: 'end_session', session: SESSION }), { ok: true, op: 'end_session' });
-      assert.equal(clock.pending.size, 0, 'end_session cleared the expiry');
+      assert.equal(expiries(), 0, 'end_session cleared the expiry');
       if (ending === 'a close') {
         socket.destroy();
       } else {
@@ -626,7 +690,7 @@ describe('redeem: end_session', () => {
         l.logs.filter((e) => e.op === 'redeem').map((e) => e.result),
         [result],
       );
-      assert.equal(clock.pending.size, 0, 'nothing re-armed an expiry for the dropped ticket');
+      assert.equal(clock.pending.size, 0, 'nothing re-armed an expiry for the dropped ticket, and the ack deadline is cleared');
       assert.equal(failure(await call(path, redeemRequest(id))), 'unknown');
       await clock.advance(TICKET_TTL_MS);
       assert.equal(failure(await call(path, redeemRequest(id))), 'unknown');

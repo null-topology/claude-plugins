@@ -9,12 +9,15 @@ import type { Answer, Approval, Dialog } from '../../src/broker/dialog.ts';
 import {
   brokerLogPath,
   idleWindowMs,
+  loggedConnect,
   MAX_BROKER_LOG_BYTES,
   openBrokerLog,
   startBroker,
   type Broker,
   type BrokerOptions,
+  type LogDetail,
 } from '../../src/broker/service.ts';
+import { PoolError } from '../../src/broker/pool.ts';
 import { encodeLine, parseResponse, readLine, type Request, type Response } from '../../src/protocol.ts';
 import { PROTOCOL_VERSION } from '../../src/version.ts';
 import { fakeAccount, TOKEN_VALUE } from './fixtures.ts';
@@ -107,6 +110,51 @@ function failure(res: Response | null): string {
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('the connect log event', () => {
+  const ACCOUNT = 'synthetic-account.1password.example';
+  const recorder = () => {
+    const events: { event: string; detail: LogDetail | undefined }[] = [];
+    let t = 1000;
+    const now = (): number => (t += 250) - 250;
+    return { events, now, log: (event: string, detail?: LogDetail) => void events.push({ event, detail }) };
+  };
+
+  test('a successful attempt logs result ok and its duration, nothing else', async () => {
+    const r = recorder();
+    const client = fakeAccount();
+    const connectTo = loggedConnect(async () => client, r.log, r.now);
+    assert.equal(await connectTo(ACCOUNT), client);
+    assert.deepEqual(r.events, [{ event: 'connect', detail: { result: 'ok', ms: 250 } }]);
+  });
+
+  test('a failed attempt logs the mapped code, never the account or the SDK text, and rethrows the same error', async () => {
+    const cases: [unknown, string][] = [
+      [new Error(`Native library is not available for ${ACCOUNT}`), 'no_app'],
+      [new Error(`user denied authorization of ${ACCOUNT}`), 'auth_denied'],
+      [new PoolError('auth_timeout', `synthetic timeout for ${ACCOUNT}`), 'auth_timeout'],
+      [new Error(`synthetic SDK failure for ${ACCOUNT}`), 'internal'],
+    ];
+    for (const [err, code] of cases) {
+      const r = recorder();
+      const connectTo = loggedConnect(() => Promise.reject(err), r.log, r.now);
+      await assert.rejects(connectTo(ACCOUNT), (thrown: unknown) => thrown === err);
+      assert.deepEqual(r.events, [{ event: 'connect', detail: { result: code, ms: 250 } }]);
+      const text = JSON.stringify(r.events);
+      assert.ok(!text.includes(ACCOUNT) && !text.includes('synthetic'), text);
+    }
+  });
+
+  test('a log that throws does not change the attempt', async () => {
+    const client = fakeAccount();
+    const throwing = (): void => {
+      throw new Error('disk full');
+    };
+    assert.equal(await loggedConnect(async () => client, throwing)(ACCOUNT), client);
+    const err = new Error('synthetic');
+    await assert.rejects(loggedConnect(() => Promise.reject(err), throwing)(ACCOUNT), (thrown: unknown) => thrown === err);
+  });
+});
 
 describe('fields and status', () => {
   test('fields lists metadata without values or a window', async () => {

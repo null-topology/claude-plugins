@@ -1,15 +1,19 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { describeItem, fetchValue, LookupError, resolveField } from '../../src/broker/lookup.ts';
+import { PoolError } from '../../src/broker/pool.ts';
+import type { ItemInfo, VaultInfo } from '../../src/broker/onepassword.ts';
 import { parseFieldRef, parseItemRef } from '../../src/ref.ts';
 import {
   fakeAccount,
   ITEM_ID,
   loginItem,
   NOTES_VALUE,
+  OTHER_VAULT,
   PASSWORD_VALUE,
   TOKEN_ID,
   TOKEN_VALUE,
+  UNRECOGNISED_SDK_ERROR,
   VAULT,
 } from './fixtures.ts';
 
@@ -292,5 +296,278 @@ describe('fetchValue of a deleted item', () => {
     const { target } = await resolveField(account, parseFieldRef('op://Deploy/Deploy server/api token'));
     account.items.set(VAULT.id, (account.items.get(VAULT.id) ?? []).filter((item) => item.id !== ITEM_ID));
     await assert.rejects(fetchValue(account, target), (err: unknown) => err instanceof LookupError && err.code === 'not_found');
+  });
+});
+
+describe('fetchValue of a field id two sections share', () => {
+  const twin = (): ItemInfo => ({
+    id: 'kkkkkkkkkkkkkkkkkkkkkkkkkk',
+    title: 'Twins',
+    category: 'Login',
+    notes: '',
+    sections: [
+      { id: 's-a', title: 'Alpha' },
+      { id: 's-b', title: 'Beta' },
+    ],
+    fields: [
+      { id: 'key', title: 'key', sectionId: 's-a', fieldType: 'Concealed', value: 'synthetic-alpha-value' },
+      { id: 'key', title: 'key', sectionId: 's-b', fieldType: 'Concealed', value: 'synthetic-beta-value' },
+      { id: 'loose', title: 'loose', fieldType: 'Concealed', value: 'synthetic-loose-value' },
+    ],
+  });
+
+  test('reads the field of the section the lookup resolved, not the first with that id', async () => {
+    const account = fakeAccount([VAULT], { [VAULT.id]: [twin()] });
+    const { target } = await resolveField(account, field('op://Deploy/Twins/Beta/key'));
+    assert.equal(target.sectionId, 's-b');
+    assert.equal(await fetchValue(account, target), 'synthetic-beta-value');
+  });
+
+  test('a field outside any section still matches a target without a section', async () => {
+    const account = fakeAccount([VAULT], { [VAULT.id]: [twin()] });
+    const { target } = await resolveField(account, field('op://Deploy/Twins/loose'));
+    assert.equal(target.sectionId, undefined);
+    assert.equal(await fetchValue(account, target), 'synthetic-loose-value');
+  });
+
+  // The MCP layer prints a field with no section (absent or '') as `op://<vault id>/<item id>/<field id>`.
+  for (const noSection of [undefined, ''] as const) {
+    test(`a section-less ref picks the section-less field over a sectioned one with that id (sectionId ${JSON.stringify(noSection)})`, async () => {
+      const item = twin();
+      item.fields = [
+        { id: 'key', title: 'key', sectionId: 's-b', fieldType: 'Concealed', value: 'synthetic-beta-value' },
+        { id: 'key', title: 'key', fieldType: 'Concealed', value: 'synthetic-plain-value', ...(noSection === '' ? { sectionId: '' } : {}) },
+      ];
+      const account = fakeAccount([VAULT], { [VAULT.id]: [item] });
+      const listed = await describeItem(account, parseItemRef(`op://${VAULT.id}/${item.id}`));
+      const plain = listed.fields.find((f) => f.id === 'key' && (f.sectionId ?? '') === '');
+      assert.ok(plain !== undefined, 'fields lists the section-less field');
+      const { target, value } = await resolveField(account, field(`op://${VAULT.id}/${item.id}/key`));
+      assert.equal(value, 'synthetic-plain-value');
+      assert.equal(target.sectionId, undefined);
+      assert.equal(target.sectionTitle, undefined);
+      assert.equal(await fetchValue(account, target), 'synthetic-plain-value');
+    });
+  }
+
+  test('a target without a section matches a field whose sectionId is the empty string', async () => {
+    const item = twin();
+    item.fields = [{ id: 'loose', title: 'loose', sectionId: '', fieldType: 'Concealed', value: 'synthetic-loose-value' }];
+    const account = fakeAccount([VAULT], { [VAULT.id]: [item] });
+    const { target } = await resolveField(account, field('op://Deploy/Twins/loose'));
+    assert.equal(target.sectionId, undefined);
+    assert.equal(await fetchValue(account, { ...target, sectionId: '' }), 'synthetic-loose-value');
+    item.fields = [{ id: 'loose', title: 'loose', fieldType: 'Concealed', value: 'synthetic-loose-value' }];
+    account.items.set(VAULT.id, [item]);
+    assert.equal(await fetchValue(account, { ...target, sectionId: '' }), 'synthetic-loose-value');
+  });
+
+  test('two section-less fields with one id stay ambiguous', async () => {
+    const item = twin();
+    item.fields = [
+      { id: 'key', title: 'key', fieldType: 'Concealed', value: 'synthetic-one-value' },
+      { id: 'key', title: 'key', sectionId: '', fieldType: 'Concealed', value: 'synthetic-two-value' },
+    ];
+    const account = fakeAccount([VAULT], { [VAULT.id]: [item] });
+    await rejectsWith(resolveField(account, field('op://Deploy/Twins/key')), 'ambiguous');
+  });
+
+  test('the resolved section gone from the item is not_found', async () => {
+    const account = fakeAccount([VAULT], { [VAULT.id]: [twin()] });
+    const { target } = await resolveField(account, field('op://Deploy/Twins/Beta/key'));
+    const item = twin();
+    item.fields = item.fields.filter((f) => f.sectionId !== 's-b');
+    account.items.set(VAULT.id, [item]);
+    await rejectsWith(fetchValue(account, target), 'not_found');
+  });
+});
+
+describe('an item id from another vault of the account', () => {
+  const MOVED_ID = 'mmmmmmmmmmmmmmmmmmmmmmmmmm';
+  const moved = (): ItemInfo => ({
+    ...loginItem(),
+    id: MOVED_ID,
+    title: 'Moved server',
+  });
+  const account = () => fakeAccount([VAULT, OTHER_VAULT], { [VAULT.id]: [loginItem()], [OTHER_VAULT.id]: [moved()] });
+
+  test('the fixture models the wrong-vault SDK error as one mapError does not recognise', async () => {
+    await assert.rejects(account().getItem(VAULT.id, MOVED_ID), (err: unknown) => {
+      assert.ok(!(err instanceof LookupError) && !(err instanceof PoolError));
+      assert.equal((err as Error).message, UNRECOGNISED_SDK_ERROR);
+      assert.ok(!/not.?found/i.test((err as Error).message));
+      return true;
+    });
+  });
+
+  test('resolves in the vault that holds it, getItem first', async () => {
+    const client = account();
+    const { target, value } = await resolveField(client, field(`op://Deploy/${MOVED_ID}/password`));
+    assert.equal(value, PASSWORD_VALUE);
+    assert.equal(target.vaultId, OTHER_VAULT.id);
+    assert.equal(target.vaultTitle, OTHER_VAULT.title);
+    assert.equal(target.itemId, MOVED_ID);
+    assert.deepEqual(client.calls, [
+      'listVaults',
+      `getItem ${VAULT.id} ${MOVED_ID}`,
+      `listItems ${VAULT.id}`,
+      `listItems ${OTHER_VAULT.id}`,
+      `getItem ${OTHER_VAULT.id} ${MOVED_ID}`,
+    ]);
+    assert.equal(await fetchValue(client, target), PASSWORD_VALUE);
+  });
+
+  test('describeItem names the real vault', async () => {
+    const result = await describeItem(account(), parseItemRef(`op://Deploy/${MOVED_ID}`));
+    assert.equal(result.vault, OTHER_VAULT.title);
+    assert.equal(result.item.title, 'Moved server');
+  });
+
+  describe('the scan budget', () => {
+    const THIRD: VaultInfo = { ...OTHER_VAULT, id: 'third-vault-id', title: 'Third' };
+    // Every vault listing takes 40 s on this clock.
+    const slow = () => {
+      const client = fakeAccount([VAULT, OTHER_VAULT, THIRD], {
+        [VAULT.id]: [loginItem()],
+        [OTHER_VAULT.id]: [],
+        [THIRD.id]: [moved()],
+      });
+      let t = 0;
+      const listItems = client.listItems.bind(client);
+      client.listItems = async (vaultId) => {
+        t += 40_000;
+        return listItems(vaultId);
+      };
+      return { client, now: () => t };
+    };
+
+    test('stops listing vaults when it is spent and says not all vaults were checked', async () => {
+      const { client, now } = slow();
+      await rejectsWith(
+        resolveField(client, field(`op://Deploy/${MOVED_ID}/password`), { now, scanBudgetMs: 60_000 }),
+        'not_found',
+        /is in none of the vaults checked before the 60 s scan budget ran out; not all vaults of this account were checked/,
+      );
+      assert.ok(!client.calls.includes(`listItems ${THIRD.id}`), 'the third vault was not listed');
+    });
+
+    test('an id under a vault segment that names no vault stops the same way', async () => {
+      const { client, now } = slow();
+      await rejectsWith(
+        describeItem(client, parseItemRef(`op://Nowhere/${MOVED_ID}`), { now, scanBudgetMs: 60_000 }),
+        'not_found',
+        /No vault "Nowhere".*not all vaults of this account were checked/,
+      );
+      assert.deepEqual(client.calls, ['listVaults', `listItems ${VAULT.id}`, `listItems ${OTHER_VAULT.id}`]);
+    });
+
+    test('a budget that lasts finds the item in the last vault', async () => {
+      const { client, now } = slow();
+      const { target } = await resolveField(client, field(`op://Deploy/${MOVED_ID}/password`), { now, scanBudgetMs: 600_000 });
+      assert.equal(target.vaultId, THIRD.id);
+    });
+  });
+
+  test('an id in no vault is not_found and says so', async () => {
+    await rejectsWith(
+      resolveField(account(), field('op://Deploy/nnnnnnnnnnnnnnnnnnnnnnnnnn/password')),
+      'not_found',
+      /item id "nnnnnnnnnnnnnnnnnnnnnnnnnn" is in no vault of this account; try another account/,
+    );
+  });
+
+  test('an id-shaped title in the named vault still matches by title', async () => {
+    const titled: ItemInfo = { ...loginItem(), id: 'pppppppppppppppppppppppppp', title: MOVED_ID };
+    const client = fakeAccount([VAULT, OTHER_VAULT], { [VAULT.id]: [titled], [OTHER_VAULT.id]: [moved()] });
+    const { target } = await resolveField(client, field(`op://Deploy/${MOVED_ID}/password`));
+    assert.equal(target.vaultId, VAULT.id);
+    assert.equal(target.itemId, 'pppppppppppppppppppppppppp');
+  });
+
+  test('an unrecognised failure for an item the vault does lists is not turned into a search', async () => {
+    const client = account();
+    const failure = new Error(UNRECOGNISED_SDK_ERROR);
+    client.getItem = async (vaultId, itemId) => {
+      client.calls.push(`getItem ${vaultId} ${itemId}`);
+      throw failure;
+    };
+    await assert.rejects(resolveField(client, field(`op://Deploy/${ITEM_ID}/password`)), (err: unknown) => err === failure);
+    assert.deepEqual(client.calls, ['listVaults', `getItem ${VAULT.id} ${ITEM_ID}`, `listItems ${VAULT.id}`]);
+  });
+
+  for (const failure of [
+    new PoolError('auth_timeout', 'synthetic timeout'),
+    new PoolError('displaced', 'synthetic displaced'),
+    new Error('synthetic: user denied authorization'),
+    new Error('IPC operation failed: -3'),
+  ]) {
+    test(`a getItem failure mapError names (${failure.message}) surfaces as itself`, async () => {
+      const client = account();
+      client.getItem = async (vaultId, itemId) => {
+        client.calls.push(`getItem ${vaultId} ${itemId}`);
+        throw failure;
+      };
+      await assert.rejects(resolveField(client, field(`op://Deploy/${MOVED_ID}/password`)), (err: unknown) => err === failure);
+      assert.deepEqual(client.calls, ['listVaults', `getItem ${VAULT.id} ${MOVED_ID}`]);
+    });
+  }
+});
+
+describe('the personal vault alias', () => {
+  const MINE: VaultInfo = { id: 'aaaaaaaaaaaaaaaaaaaaaaaaaa', title: 'My Vault', vaultType: 'personal' };
+  const SHARED: VaultInfo = { id: 'bbbbbbbbbbbbbbbbbbbbbbbbbb', title: 'Shared', vaultType: 'userCreated' };
+
+  for (const segment of ['Personal', 'private', 'EMPLOYEE']) {
+    test(`${segment} names the one vault of type personal`, async () => {
+      const client = fakeAccount([SHARED, MINE], { [MINE.id]: [loginItem()], [SHARED.id]: [] });
+      const { target } = await resolveField(client, field(`op://${segment}/Deploy server/password`));
+      assert.equal(target.vaultId, MINE.id);
+      assert.equal(target.vaultTitle, MINE.title);
+    });
+  }
+
+  test('the vault type compares case-insensitively', async () => {
+    const upper = { ...MINE, vaultType: 'PERSONAL' };
+    const client = fakeAccount([SHARED, upper], { [MINE.id]: [loginItem()], [SHARED.id]: [] });
+    const { target } = await resolveField(client, field('op://Personal/Deploy server/password'));
+    assert.equal(target.vaultId, MINE.id);
+  });
+
+  test('a vault titled like the alias wins over the alias', async () => {
+    const titled: VaultInfo = { id: 'cccccccccccccccccccccccccc', title: 'Private', vaultType: 'userCreated' };
+    const client = fakeAccount([MINE, titled], { [MINE.id]: [loginItem()], [titled.id]: [loginItem()] });
+    const { target } = await resolveField(client, field('op://Private/Deploy server/password'));
+    assert.equal(target.vaultId, titled.id);
+  });
+
+  test('zero or several personal vaults mean no alias, and the miss lists the vault titles', async () => {
+    const none = fakeAccount([SHARED], { [SHARED.id]: [loginItem()] });
+    await rejectsWith(resolveField(none, field('op://Personal/Deploy server/password')), 'not_found', /No vault "Personal" in this account \(its vaults: "Shared"\)/);
+    const second: VaultInfo = { id: 'dddddddddddddddddddddddddd', title: 'Other mine', vaultType: 'personal' };
+    const two = fakeAccount([MINE, second], { [MINE.id]: [loginItem()], [second.id]: [] });
+    await rejectsWith(resolveField(two, field('op://Personal/Deploy server/password')), 'not_found', /its vaults: "My Vault", "Other mine"/);
+  });
+
+  test('an item id under a vault segment that names no vault is found across the vaults', async () => {
+    const untyped: VaultInfo = { id: 'eeeeeeeeeeeeeeeeeeeeeeeeee', title: 'Private Vault' };
+    const client = fakeAccount([SHARED, untyped], { [SHARED.id]: [], [untyped.id]: [loginItem()] });
+    const { target } = await resolveField(client, field(`op://Personal/${ITEM_ID}/password`));
+    assert.equal(target.vaultId, untyped.id);
+    assert.equal(target.vaultTitle, untyped.title);
+    assert.deepEqual(client.calls, ['listVaults', `listItems ${SHARED.id}`, `listItems ${untyped.id}`, `getItem ${untyped.id} ${ITEM_ID}`]);
+  });
+
+  test('an item id in no vault under a missing vault says both', async () => {
+    const client = fakeAccount([SHARED], { [SHARED.id]: [] });
+    await rejectsWith(
+      resolveField(client, field(`op://Personal/${ITEM_ID}/password`)),
+      'not_found',
+      /No vault "Personal" in this account \(its vaults: "Shared"\), and item id "abcdefghijklmnopqrstuvwxyz" is in no vault/,
+    );
+  });
+
+  test('describeItem resolves through the alias', async () => {
+    const client = fakeAccount([SHARED, MINE], { [MINE.id]: [loginItem()], [SHARED.id]: [] });
+    assert.equal((await describeItem(client, parseItemRef('op://personal/Deploy server'))).vault, MINE.title);
   });
 });

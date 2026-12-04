@@ -1863,8 +1863,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 // src/version.ts
-var VERSION = "0.2.3";
-var PROTOCOL_VERSION = 2;
+var VERSION = "0.3.0";
+var PROTOCOL_VERSION = 3;
 
 // src/paths.ts
 var STATE_DIR_NAME = "1password-bridge";
@@ -2131,17 +2131,18 @@ function platformDialog(run, platform, pluginRoot2) {
 function ticketApproval(d, lang) {
   const t = strings(lang);
   const rows = [];
-  if (d.session.title !== void 0 && d.session.title !== "") rows.push([t.session, d.session.title]);
-  rows.push([t.sessionId, d.session.id, true]);
-  rows.push([t.agent, d.agent.id === "main" ? "main" : shownText(`subagent · ${d.agent.type ?? d.agent.id}`, "line")]);
+  const line = (text) => shownText(text, "line");
+  if (d.session.title !== void 0 && d.session.title !== "") rows.push([t.session, line(d.session.title)]);
+  rows.push([t.sessionId, line(d.session.id), true]);
+  rows.push([t.agent, d.agent.id === "main" ? "main" : line(`subagent · ${d.agent.type ?? d.agent.id}`)]);
   if (d.session.startDir !== void 0 && d.session.startDir !== "") rows.push([t.startDir, shownText(d.session.startDir, "cwd"), true]);
-  rows.push([t.account, d.account]);
-  rows.push([t.vault, d.vault]);
-  rows.push([t.item, `${d.item} · ${d.category}`]);
-  if (d.section !== void 0 && d.section !== "") rows.push([t.section, d.section]);
-  rows.push([t.field, d.field]);
-  rows.push([t.type, typeLabel(d.fieldType, d.kind, lang)]);
-  rows.push([t.ticket, d.ticket, true]);
+  rows.push([t.account, line(d.account)]);
+  rows.push([t.vault, line(d.vault)]);
+  rows.push([t.item, line(`${d.item} · ${d.category}`)]);
+  if (d.section !== void 0 && d.section !== "") rows.push([t.section, line(d.section)]);
+  rows.push([t.field, line(d.field)]);
+  rows.push([t.type, line(typeLabel(d.fieldType, d.kind, lang))]);
+  rows.push([t.ticket, line(d.ticket), true]);
   return {
     title: t.windowTitle,
     reason: shownText(d.reason, "reason"),
@@ -2163,7 +2164,11 @@ function accountClient(client) {
   return {
     async listVaults() {
       const vaults = await client.vaults.list();
-      return vaults.map((v) => ({ id: v.id, title: v.title }));
+      return vaults.map((v) => {
+        const vault = { id: v.id, title: v.title };
+        if (typeof v.vaultType === "string") vault.vaultType = v.vaultType;
+        return vault;
+      });
     },
     async listItems(vaultId) {
       const items = await client.items.list(vaultId, ACTIVE_ITEMS);
@@ -2184,6 +2189,34 @@ function accountClient(client) {
           return field;
         })
       };
+    },
+    async getOutlines(vaultId, itemIds) {
+      const { individualResponses } = await client.items.getAll(vaultId, itemIds);
+      const items = [];
+      let skipped = 0;
+      for (const entry of individualResponses) {
+        if (entry.error !== void 0 && entry.error !== null) {
+          skipped += 1;
+          continue;
+        }
+        const item = entry.content;
+        if (item === void 0 || item === null || typeof item !== "object") {
+          skipped += 1;
+          continue;
+        }
+        items.push({
+          id: item.id,
+          title: item.title,
+          category: item.category,
+          sections: item.sections.map((s) => ({ id: s.id, title: s.title ?? "" })),
+          fields: item.fields.map((f) => {
+            const field = { id: f.id, title: f.title, fieldType: f.fieldType };
+            if (f.sectionId !== void 0 && f.sectionId !== null) field.sectionId = f.sectionId;
+            return field;
+          })
+        });
+      }
+      return { items, skipped };
     }
   };
 }
@@ -2336,6 +2369,9 @@ function readBoard(stateDir2, session, now) {
 
 // src/protocol.ts
 var MAX_TICKETS = 5;
+var MAX_REASON_LENGTH = 500;
+var MIN_QUERY_LENGTH = 2;
+var MAX_QUERY_LENGTH = 200;
 var TICKET_ID_PATTERN = /^tkt_[a-z2-7]{16}$/;
 var ACKS = ["received", "delivered", "not_delivered"];
 var FAILURE_CODES = [
@@ -2511,9 +2547,21 @@ function parseRequest(line) {
       const { account, ref } = m;
       return isString(account) && isString(ref) ? { v, op: "fields", account, ref } : null;
     }
+    case "search": {
+      const { account, query, vault, fields } = m;
+      if (!isString(account) || !isString(query) || !isOptionalString(vault)) return null;
+      if (fields !== void 0 && typeof fields !== "boolean") return null;
+      const trimmed = query.trim();
+      if (trimmed.length < MIN_QUERY_LENGTH || trimmed.length > MAX_QUERY_LENGTH) return null;
+      const req = { v, op: "search", account, query: trimmed };
+      if (vault !== void 0) req.vault = vault;
+      if (fields !== void 0) req.fields = fields;
+      return req;
+    }
     case "issue_tickets": {
       const { account, accountLabel, ref, reason, count, session, agent } = m;
       if (!isString(account) || !isString(accountLabel) || !isString(ref) || !isString(reason)) return null;
+      if (reason.length > MAX_REASON_LENGTH) return null;
       if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > MAX_TICKETS) return null;
       if (!isObject(session) || !isSession(session["id"]) || !isOptionalString(session["title"])) return null;
       if (!isObject(agent) || !isString(agent["id"]) || agent["id"] === "" || !isOptionalString(agent["type"])) return null;
@@ -2563,6 +2611,24 @@ function parseField(v) {
   if (section !== void 0) field.section = section;
   return field;
 }
+function parseHit(v) {
+  if (!isObject(v)) return null;
+  const { vault, item, field } = v;
+  if (!isObject(vault) || !isString(vault["id"]) || !isString(vault["title"])) return null;
+  if (!isObject(item) || !isString(item["id"]) || !isString(item["title"]) || !isString(item["category"])) return null;
+  const hit = {
+    vault: { id: vault["id"], title: vault["title"] },
+    item: { id: item["id"], title: item["title"], category: item["category"] }
+  };
+  if (field === void 0) return hit;
+  if (!isObject(field) || !isString(field["id"]) || !isString(field["title"])) return null;
+  const { sectionId, section } = field;
+  if (!isOptionalString(sectionId) || !isOptionalString(section)) return null;
+  hit.field = { id: field["id"], title: field["title"] };
+  if (sectionId !== void 0) hit.field.sectionId = sectionId;
+  if (section !== void 0) hit.field.section = section;
+  return hit;
+}
 function parseResponse(line, op) {
   const m = parseObject(line);
   if (m === null) return null;
@@ -2583,15 +2649,30 @@ function parseResponse(line, op) {
       return { ok: true, op, accounts: list2, exitsAt };
     }
     case "fields": {
-      const { vault, item, fields } = m;
+      const { vault, vaultId, item, fields } = m;
       if (!isString(vault) || !isObject(item) || !isString(item["title"]) || !isString(item["category"]) || !Array.isArray(fields)) return null;
+      if (!isOptionalString(vaultId)) return null;
       const list2 = [];
       for (const f of fields) {
         const field = parseField(f);
         if (field === null) return null;
         list2.push(field);
       }
-      return { ok: true, op, vault, item: { title: item["title"], category: item["category"] }, fields: list2 };
+      const res = { ok: true, op, vault, item: { title: item["title"], category: item["category"] }, fields: list2 };
+      if (vaultId !== void 0) res.vaultId = vaultId;
+      return res;
+    }
+    case "search": {
+      const { results, truncated, skipped } = m;
+      if (!Array.isArray(results) || typeof truncated !== "boolean") return null;
+      if (typeof skipped !== "number" || !Number.isInteger(skipped) || skipped < 0) return null;
+      const hits = [];
+      for (const r of results) {
+        const hit = parseHit(r);
+        if (hit === null) return null;
+        hits.push(hit);
+      }
+      return { ok: true, op, results: hits, truncated, skipped };
     }
     case "issue_tickets": {
       const { tickets, expiresAt, field } = m;
@@ -2755,345 +2836,6 @@ async function attributeWaiting(read, owner, ticket, clock, signal, waitMs = ATT
     if (result.kind !== "pending" || left <= 0) return result;
     await sleep(clock, Math.min(everyMs, left), signal);
   }
-}
-
-// src/broker/lookup.ts
-var LookupError = class extends Error {
-  name = "LookupError";
-  code;
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-};
-var ITEM_ID = /^[a-z0-9]{26}$/;
-var NOTES_ID = "notes";
-var NOTES_SEGMENTS = /* @__PURE__ */ new Set(["notes", "notesplain"]);
-var NOTES_TYPE = "Notes";
-function quote(s) {
-  return JSON.stringify(s);
-}
-function matches(list2, segment) {
-  const byId = list2.filter((x) => x.id === segment);
-  if (byId.length === 1) return byId;
-  const lower = segment.toLowerCase();
-  const byTitle = list2.filter((x) => x.title !== "" && x.title.toLowerCase() === lower);
-  if (byTitle.length <= 1) return byTitle.length === 1 ? byTitle : byId;
-  const exact = byTitle.filter((x) => x.title === segment);
-  return exact.length === 1 ? exact : byTitle;
-}
-function ids(list2) {
-  return list2.map((x) => x.id).join(", ");
-}
-async function findVault(client, segment) {
-  const found = matches(await client.listVaults(), segment);
-  const [vault] = found;
-  if (vault === void 0) throw new LookupError("not_found", `No vault ${quote(segment)} in this account`);
-  if (found.length > 1) {
-    throw new LookupError("ambiguous", `Vault ${quote(segment)} matches ${found.length} vaults (ids ${ids(found)}); use a vault id`);
-  }
-  return vault;
-}
-async function findItem(client, vault, segment) {
-  if (ITEM_ID.test(segment)) return client.getItem(vault.id, segment);
-  const found = matches(await client.listItems(vault.id), segment);
-  const [item] = found;
-  if (item === void 0) throw new LookupError("not_found", `No item ${quote(segment)} in vault ${quote(vault.title)}`);
-  if (found.length > 1) {
-    throw new LookupError(
-      "ambiguous",
-      `Item ${quote(segment)} matches ${found.length} items in vault ${quote(vault.title)} (ids ${ids(found)}); use an item id`
-    );
-  }
-  return client.getItem(vault.id, item.id);
-}
-function findField(item, ref) {
-  let candidates = item.fields;
-  let where = `item ${quote(item.title)}`;
-  if (ref.section !== void 0) {
-    const sections = matches(item.sections, ref.section);
-    const [section] = sections;
-    if (section === void 0) throw new LookupError("not_found", `No section ${quote(ref.section)} in item ${quote(item.title)}`);
-    if (sections.length > 1) {
-      throw new LookupError(
-        "ambiguous",
-        `Section ${quote(ref.section)} matches ${sections.length} sections of item ${quote(item.title)} (ids ${ids(sections)}); use a section id`
-      );
-    }
-    candidates = item.fields.filter((f) => f.sectionId === section.id);
-    where = `section ${quote(ref.section)} of item ${quote(item.title)}`;
-  }
-  const found = matches(candidates, ref.field);
-  const [field] = found;
-  if (field === void 0) {
-    if (ref.section === void 0 && NOTES_SEGMENTS.has(ref.field.toLowerCase())) return null;
-    throw new LookupError("not_found", `No field ${quote(ref.field)} in ${where}`);
-  }
-  if (found.length > 1) {
-    throw new LookupError(
-      "ambiguous",
-      `Field ${quote(ref.field)} matches ${found.length} fields of ${where} (ids ${ids(found)}); use a field id or name its section`
-    );
-  }
-  return field;
-}
-function record(v) {
-  return v !== null && typeof v === "object" && !Array.isArray(v) ? v : void 0;
-}
-function detailsContent(field, type) {
-  const details = record(field.details);
-  return details?.["type"] === type ? record(details["content"]) : void 0;
-}
-function fieldValue(item, field, attribute2) {
-  const what = `Field ${quote(field.title)} of item ${quote(item.title)}`;
-  switch (attribute2) {
-    case void 0:
-      return field.value;
-    case "otp": {
-      const content = detailsContent(field, "Otp");
-      const code = content?.["code"];
-      if (typeof code === "string" && code !== "") return code;
-      throw new LookupError("not_found", `${what} has no one-time code`);
-    }
-    case "public-key":
-    case "fingerprint": {
-      const content = detailsContent(field, "SshKey");
-      const value = content?.[attribute2 === "public-key" ? "publicKey" : "fingerprint"];
-      if (typeof value === "string" && value !== "") return value;
-      throw new LookupError("not_found", `${what} has no SSH key ${attribute2}`);
-    }
-    case "private-key":
-      if (field.fieldType === "SshKey") return field.value;
-      throw new LookupError("not_found", `${what} is not an SSH key`);
-  }
-}
-function sectionTitle(item, sectionId) {
-  if (sectionId === void 0) return void 0;
-  const title = item.sections.find((s) => s.id === sectionId)?.title;
-  return title === void 0 || title === "" ? void 0 : title;
-}
-function namedAttribute(attribute2) {
-  return attribute2 === "private-key" ? void 0 : attribute2;
-}
-async function resolveField(client, ref) {
-  const vault = await findVault(client, ref.vault);
-  const item = await findItem(client, vault, ref.item);
-  const field = findField(item, ref);
-  const attribute2 = namedAttribute(ref.attribute);
-  const value = field === null ? item.notes : fieldValue(item, field, ref.attribute);
-  const target = {
-    vaultId: vault.id,
-    vaultTitle: vault.title,
-    itemId: item.id,
-    itemTitle: item.title,
-    category: item.category,
-    fieldId: field === null ? NOTES_ID : field.id,
-    fieldTitle: field === null ? NOTES_ID : field.title,
-    sectionId: field?.sectionId,
-    sectionTitle: field === null ? void 0 : sectionTitle(item, field.sectionId),
-    fieldType: field === null ? NOTES_TYPE : field.fieldType,
-    attribute: attribute2,
-    notes: field === null
-  };
-  return { target, value };
-}
-async function itemGone(client, target) {
-  try {
-    const items = await client.listItems(target.vaultId);
-    return !items.some((item) => item.id === target.itemId);
-  } catch {
-    try {
-      const vaults = await client.listVaults();
-      return !vaults.some((vault) => vault.id === target.vaultId);
-    } catch {
-      return false;
-    }
-  }
-}
-async function fetchValue(client, target) {
-  let item;
-  try {
-    item = await client.getItem(target.vaultId, target.itemId);
-  } catch (err) {
-    if (await itemGone(client, target)) {
-      throw new LookupError(
-        "not_found",
-        `Item ${quote(target.itemTitle)} is no longer in vault ${quote(target.vaultTitle)}`
-      );
-    }
-    throw err;
-  }
-  if (target.notes) return item.notes;
-  const field = item.fields.find((f) => f.id === target.fieldId);
-  if (field === void 0) {
-    throw new LookupError("not_found", `Field ${quote(target.fieldTitle)} is no longer in item ${quote(item.title)}`);
-  }
-  return fieldValue(item, field, target.attribute);
-}
-async function describeItem(client, ref) {
-  const vault = await findVault(client, ref.vault);
-  const item = await findItem(client, vault, ref.item);
-  const fields = item.fields.map((f) => {
-    const meta = {
-      id: f.id,
-      title: f.title,
-      type: f.fieldType,
-      masked: classify({ fieldType: f.fieldType, value: f.value }).masked
-    };
-    if (f.sectionId !== void 0) meta.sectionId = f.sectionId;
-    const section = sectionTitle(item, f.sectionId);
-    if (section !== void 0) meta.section = section;
-    return meta;
-  });
-  if (item.notes !== "" && matches(item.fields, NOTES_ID).length === 0) {
-    fields.push({
-      id: NOTES_ID,
-      title: NOTES_ID,
-      type: NOTES_TYPE,
-      masked: classify({ notes: true, value: item.notes }).masked
-    });
-  }
-  return { vault: vault.title, item: { title: item.title, category: item.category }, fields };
-}
-
-// src/mask/masker.ts
-function buildMasker(entries) {
-  const byNeedle = /* @__PURE__ */ new Map();
-  for (const e of entries) for (const n of e.needles) if (!byNeedle.has(n)) byNeedle.set(n, e.replacement);
-  if (byNeedle.size === 0) return null;
-  const alternatives = [...byNeedle.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const re = new RegExp(alternatives.join("|"), "g");
-  return (s) => s.replace(re, (m) => byNeedle.get(m) ?? "<masked>");
-}
-function isPlainObject(v) {
-  if (v === null || typeof v !== "object") return false;
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
-function maskDeep(v, mask) {
-  if (typeof v === "string") {
-    const masked = mask(v);
-    return { changed: masked !== v, value: masked };
-  }
-  if (Array.isArray(v)) {
-    let changed = false;
-    const items = v.map((item) => {
-      const result = maskDeep(item, mask);
-      changed ||= result.changed;
-      return result.value;
-    });
-    return changed ? { changed, value: items } : { changed, value: v };
-  }
-  if (isPlainObject(v)) {
-    let changed = false;
-    const entries = Object.entries(v).map(([key, item]) => {
-      const result = maskDeep(item, mask);
-      changed ||= result.changed;
-      return [key, result.value];
-    });
-    return changed ? { changed, value: Object.fromEntries(entries) } : { changed, value: v };
-  }
-  return { changed: false, value: v };
-}
-
-// src/mask/needles.ts
-var PEM_ARMOR = /^-----(BEGIN|END) [A-Z0-9 ]+-----$/;
-var BASE64_WRAP = 76;
-function needlesFor(value) {
-  const out = /* @__PURE__ */ new Set();
-  const add = (s) => {
-    if (s.length >= MIN_MASK_LENGTH) out.add(s);
-  };
-  if (value.length < MIN_MASK_LENGTH) return [];
-  add(value);
-  add(JSON.stringify(value).slice(1, -1));
-  const url = encodeURIComponent(value);
-  add(url);
-  add(url.replace(/%20/g, "+"));
-  for (const raw of [value, `${value}
-`]) {
-    const b64 = Buffer.from(raw, "utf8").toString("base64");
-    add(b64);
-    add(b64.replace(/=+$/, ""));
-    add(Buffer.from(raw, "utf8").toString("base64url"));
-    if (b64.length > BASE64_WRAP) add(b64.replace(/(.{76})/g, "$1\n").replace(/\n$/, ""));
-  }
-  if (value.includes("\n")) {
-    for (const line of value.split("\n")) {
-      const t = line.replace(/\r$/, "").trim();
-      if (!PEM_ARMOR.test(t)) add(t);
-    }
-  }
-  return [...out];
-}
-
-// src/broker/masks.ts
-function createMaskBook() {
-  const sessions = /* @__PURE__ */ new Map();
-  const maskers = /* @__PURE__ */ new Map();
-  function masker(session, values) {
-    let mask = maskers.get(session);
-    if (mask === void 0) {
-      mask = buildMasker(
-        [...values].map(([value, holders]) => ({ replacement: `<masked ticket=${holders[0]?.ticket ?? "unknown"}>`, needles: needlesFor(value) }))
-      );
-      maskers.set(session, mask);
-    }
-    return mask;
-  }
-  return {
-    arm(session, ticket, issuedAt, value) {
-      let values = sessions.get(session);
-      if (values === void 0) {
-        values = /* @__PURE__ */ new Map();
-        sessions.set(session, values);
-      }
-      const holders = values.get(value) ?? [];
-      if (!holders.some((h) => h.ticket === ticket)) holders.push({ ticket, issuedAt });
-      holders.sort((a, b) => a.issuedAt - b.issuedAt);
-      values.set(value, holders);
-      maskers.delete(session);
-    },
-    drop(session, tickets) {
-      const dropping = new Set(tickets);
-      const dropped = new Map([...dropping].map((t) => [t, "none"]));
-      const values = sessions.get(session);
-      if (values === void 0) return dropped;
-      for (const [value, holders] of values) {
-        const left = holders.filter((h) => !dropping.has(h.ticket));
-        if (left.length === holders.length) continue;
-        for (const h of holders) {
-          if (!dropping.has(h.ticket)) continue;
-          if (left.length === 0) dropped.set(h.ticket, "unmasked");
-          else if (dropped.get(h.ticket) === "none") dropped.set(h.ticket, "kept");
-        }
-        if (left.length === 0) values.delete(value);
-        else values.set(value, left);
-      }
-      if (values.size === 0) sessions.delete(session);
-      maskers.delete(session);
-      return dropped;
-    },
-    holds(session, ticket) {
-      const values = sessions.get(session);
-      if (values === void 0) return false;
-      for (const holders of values.values()) if (holders.some((h) => h.ticket === ticket)) return true;
-      return false;
-    },
-    apply(session, output) {
-      const values = sessions.get(session);
-      if (values === void 0) return { known: false, changed: false, output };
-      const mask = masker(session, values);
-      if (mask === null) return { known: true, changed: false, output };
-      const { changed, value } = maskDeep(output, mask);
-      return { known: true, changed, output: value };
-    },
-    forget(session) {
-      sessions.delete(session);
-      maskers.delete(session);
-    },
-    any: () => sessions.size > 0
-  };
 }
 
 // src/broker/pool.ts
@@ -3296,6 +3038,490 @@ function createPool(options) {
   };
 }
 
+// src/broker/lookup.ts
+var LookupError = class extends Error {
+  name = "LookupError";
+  code;
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+};
+var ITEM_ID = /^[a-z0-9]{26}$/;
+var NOTES_ID = "notes";
+var NOTES_SEGMENTS = /* @__PURE__ */ new Set(["notes", "notesplain"]);
+var NOTES_TYPE = "Notes";
+var PERSONAL_ALIASES = /* @__PURE__ */ new Set(["personal", "private", "employee"]);
+var PERSONAL_TYPE = "personal";
+function quote(s) {
+  return JSON.stringify(s);
+}
+function matches(list2, segment) {
+  const byId = list2.filter((x) => x.id === segment);
+  if (byId.length === 1) return byId;
+  const lower = segment.toLowerCase();
+  const byTitle = list2.filter((x) => x.title !== "" && x.title.toLowerCase() === lower);
+  if (byTitle.length <= 1) return byTitle.length === 1 ? byTitle : byId;
+  const exact = byTitle.filter((x) => x.title === segment);
+  return exact.length === 1 ? exact : byTitle;
+}
+function ids(list2) {
+  return list2.map((x) => x.id).join(", ");
+}
+function pickVault(vaults, segment) {
+  const found = matches(vaults, segment);
+  if (found.length > 0 || !PERSONAL_ALIASES.has(segment.toLowerCase())) return found;
+  const personal = vaults.filter((v) => v.vaultType?.toLowerCase() === PERSONAL_TYPE);
+  return personal.length === 1 ? personal : [];
+}
+function vaultTitles(vaults) {
+  return vaults.length === 0 ? "none" : vaults.map((v) => v.title === "" ? v.id : quote(v.title)).join(", ");
+}
+var SCAN_BUDGET_MS = 6e4;
+function startScan(limits) {
+  const now = limits?.now ?? Date.now;
+  const budgetMs = limits?.scanBudgetMs ?? SCAN_BUDGET_MS;
+  return { now, until: now() + budgetMs, budgetMs };
+}
+async function vaultHolding(client, vaults, itemId, scan, skip) {
+  for (const vault of vaults) {
+    if (vault.id === skip) continue;
+    if (scan.now() >= scan.until) return { complete: false };
+    const items = await client.listItems(vault.id);
+    if (items.some((item) => item.id === itemId)) return { vault, complete: true };
+  }
+  return { complete: true };
+}
+function noVaultHolds(itemId, scan, complete) {
+  if (complete) return `item id ${quote(itemId)} is in no vault of this account; try another account`;
+  return `item id ${quote(itemId)} is in none of the vaults checked before the ${Math.round(scan.budgetMs / 1e3)} s scan budget ran out; not all vaults of this account were checked`;
+}
+async function findItem(client, ref, limits) {
+  const scan = startScan(limits);
+  const vaults = await client.listVaults();
+  const { vault, item } = await locateItem(client, vaults, ref, scan);
+  return { vault, item, direct: matches(vaults, ref.vault).some((v) => v.id === vault.id) };
+}
+async function locateItem(client, vaults, ref, scan) {
+  const found = pickVault(vaults, ref.vault);
+  if (found.length > 1) {
+    throw new LookupError("ambiguous", `Vault ${quote(ref.vault)} matches ${found.length} vaults (ids ${ids(found)}); use a vault id`);
+  }
+  const [vault] = found;
+  const segment = ref.item;
+  const byId = ITEM_ID.test(segment);
+  if (vault === void 0) {
+    const missing = `No vault ${quote(ref.vault)} in this account (its vaults: ${vaultTitles(vaults)})`;
+    if (!byId) throw new LookupError("not_found", missing);
+    const { vault: holder, complete } = await vaultHolding(client, vaults, segment, scan);
+    if (holder === void 0) throw new LookupError("not_found", `${missing}, and ${noVaultHolds(segment, scan, complete)}`);
+    return { vault: holder, item: await client.getItem(holder.id, segment) };
+  }
+  if (!byId) return { vault, item: await pickItem(client, vault, segment, matches(await client.listItems(vault.id), segment)) };
+  try {
+    return { vault, item: await client.getItem(vault.id, segment) };
+  } catch (err) {
+    if (err instanceof LookupError || mapError(err).code !== "internal") throw err;
+    const listed = await client.listItems(vault.id);
+    if (listed.some((item) => item.id === segment)) throw err;
+    const byTitle = matches(listed, segment);
+    if (byTitle.length > 0) return { vault, item: await pickItem(client, vault, segment, byTitle) };
+    const { vault: holder, complete } = await vaultHolding(client, vaults, segment, scan, vault.id);
+    if (holder === void 0) {
+      throw new LookupError(
+        "not_found",
+        `No item ${quote(segment)} in vault ${quote(vault.title)}, and ${noVaultHolds(segment, scan, complete)}`
+      );
+    }
+    return { vault: holder, item: await client.getItem(holder.id, segment) };
+  }
+}
+async function pickItem(client, vault, segment, found) {
+  const [item] = found;
+  if (item === void 0) throw new LookupError("not_found", `No item ${quote(segment)} in vault ${quote(vault.title)}`);
+  if (found.length > 1) {
+    throw new LookupError(
+      "ambiguous",
+      `Item ${quote(segment)} matches ${found.length} items in vault ${quote(vault.title)} (ids ${ids(found)}); use an item id`
+    );
+  }
+  return client.getItem(vault.id, item.id);
+}
+function sectionKey(sectionId) {
+  return sectionId === "" ? void 0 : sectionId;
+}
+function findField(item, ref) {
+  let candidates = item.fields;
+  let where = `item ${quote(item.title)}`;
+  if (ref.section !== void 0) {
+    const sections = matches(item.sections, ref.section);
+    const [section] = sections;
+    if (section === void 0) throw new LookupError("not_found", `No section ${quote(ref.section)} in item ${quote(item.title)}`);
+    if (sections.length > 1) {
+      throw new LookupError(
+        "ambiguous",
+        `Section ${quote(ref.section)} matches ${sections.length} sections of item ${quote(item.title)} (ids ${ids(sections)}); use a section id`
+      );
+    }
+    candidates = item.fields.filter((f) => f.sectionId === section.id);
+    where = `section ${quote(ref.section)} of item ${quote(item.title)}`;
+  }
+  if (ref.section === void 0) {
+    const byId = candidates.filter((f) => f.id === ref.field);
+    const sectionless = byId.filter((f) => sectionKey(f.sectionId) === void 0);
+    const [only] = sectionless;
+    if (byId.length > 1 && sectionless.length === 1 && only !== void 0) return only;
+  }
+  const found = matches(candidates, ref.field);
+  const [field] = found;
+  if (field === void 0) {
+    if (ref.section === void 0 && NOTES_SEGMENTS.has(ref.field.toLowerCase())) return null;
+    throw new LookupError("not_found", `No field ${quote(ref.field)} in ${where}`);
+  }
+  if (found.length > 1) {
+    throw new LookupError(
+      "ambiguous",
+      `Field ${quote(ref.field)} matches ${found.length} fields of ${where} (ids ${ids(found)}); use a field id or name its section`
+    );
+  }
+  return field;
+}
+function record(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? v : void 0;
+}
+function detailsContent(field, type) {
+  const details = record(field.details);
+  return details?.["type"] === type ? record(details["content"]) : void 0;
+}
+function fieldValue(item, field, attribute2) {
+  const what = `Field ${quote(field.title)} of item ${quote(item.title)}`;
+  switch (attribute2) {
+    case void 0:
+      return field.value;
+    case "otp": {
+      const content = detailsContent(field, "Otp");
+      const code = content?.["code"];
+      if (typeof code === "string" && code !== "") return code;
+      throw new LookupError("not_found", `${what} has no one-time code`);
+    }
+    case "public-key":
+    case "fingerprint": {
+      const content = detailsContent(field, "SshKey");
+      const value = content?.[attribute2 === "public-key" ? "publicKey" : "fingerprint"];
+      if (typeof value === "string" && value !== "") return value;
+      throw new LookupError("not_found", `${what} has no SSH key ${attribute2}`);
+    }
+    case "private-key":
+      if (field.fieldType === "SshKey") return field.value;
+      throw new LookupError("not_found", `${what} is not an SSH key`);
+  }
+}
+function sectionTitle(item, sectionId) {
+  if (sectionId === void 0) return void 0;
+  const title = item.sections.find((s) => s.id === sectionId)?.title;
+  return title === void 0 || title === "" ? void 0 : title;
+}
+function namedAttribute(attribute2) {
+  return attribute2 === "private-key" ? void 0 : attribute2;
+}
+async function resolveField(client, ref, limits) {
+  const { vault, item } = await findItem(client, ref, limits);
+  const field = findField(item, ref);
+  const attribute2 = namedAttribute(ref.attribute);
+  const value = field === null ? item.notes : fieldValue(item, field, ref.attribute);
+  const target = {
+    vaultId: vault.id,
+    vaultTitle: vault.title,
+    itemId: item.id,
+    itemTitle: item.title,
+    category: item.category,
+    fieldId: field === null ? NOTES_ID : field.id,
+    fieldTitle: field === null ? NOTES_ID : field.title,
+    sectionId: field === null ? void 0 : sectionKey(field.sectionId),
+    sectionTitle: field === null ? void 0 : sectionTitle(item, sectionKey(field.sectionId)),
+    fieldType: field === null ? NOTES_TYPE : field.fieldType,
+    attribute: attribute2,
+    notes: field === null
+  };
+  return { target, value };
+}
+async function itemGone(client, target) {
+  try {
+    const items = await client.listItems(target.vaultId);
+    return !items.some((item) => item.id === target.itemId);
+  } catch {
+    try {
+      const vaults = await client.listVaults();
+      return !vaults.some((vault) => vault.id === target.vaultId);
+    } catch {
+      return false;
+    }
+  }
+}
+async function fetchValue(client, target) {
+  let item;
+  try {
+    item = await client.getItem(target.vaultId, target.itemId);
+  } catch (err) {
+    if (await itemGone(client, target)) {
+      throw new LookupError(
+        "not_found",
+        `Item ${quote(target.itemTitle)} is no longer in vault ${quote(target.vaultTitle)}`
+      );
+    }
+    throw err;
+  }
+  if (target.notes) return item.notes;
+  const field = item.fields.find(
+    (f) => f.id === target.fieldId && sectionKey(f.sectionId) === sectionKey(target.sectionId)
+  );
+  if (field === void 0) {
+    throw new LookupError("not_found", `Field ${quote(target.fieldTitle)} is no longer in item ${quote(item.title)}`);
+  }
+  return fieldValue(item, field, target.attribute);
+}
+async function describeItem(client, ref, limits) {
+  const { vault, item, direct } = await findItem(client, ref, limits);
+  const fields = item.fields.map((f) => {
+    const meta = {
+      id: f.id,
+      title: f.title,
+      type: f.fieldType,
+      masked: classify({ fieldType: f.fieldType, value: f.value }).masked
+    };
+    if (f.sectionId !== void 0) meta.sectionId = f.sectionId;
+    const section = sectionTitle(item, f.sectionId);
+    if (section !== void 0) meta.section = section;
+    return meta;
+  });
+  if (item.notes !== "" && matches(item.fields, NOTES_ID).length === 0) {
+    fields.push({
+      id: NOTES_ID,
+      title: NOTES_ID,
+      type: NOTES_TYPE,
+      masked: classify({ notes: true, value: item.notes }).masked
+    });
+  }
+  const description = { vault: vault.title, item: { title: item.title, category: item.category }, fields };
+  if (!direct) description.vaultId = vault.id;
+  return description;
+}
+
+// src/mask/masker.ts
+function buildMasker(entries) {
+  const byNeedle = /* @__PURE__ */ new Map();
+  for (const e of entries) for (const n of e.needles) if (!byNeedle.has(n)) byNeedle.set(n, e.replacement);
+  if (byNeedle.size === 0) return null;
+  const alternatives = [...byNeedle.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(alternatives.join("|"), "g");
+  return (s) => s.replace(re, (m) => byNeedle.get(m) ?? "<masked>");
+}
+function isPlainObject(v) {
+  if (v === null || typeof v !== "object") return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+function maskDeep(v, mask) {
+  if (typeof v === "string") {
+    const masked = mask(v);
+    return { changed: masked !== v, value: masked };
+  }
+  if (Array.isArray(v)) {
+    let changed = false;
+    const items = v.map((item) => {
+      const result = maskDeep(item, mask);
+      changed ||= result.changed;
+      return result.value;
+    });
+    return changed ? { changed, value: items } : { changed, value: v };
+  }
+  if (isPlainObject(v)) {
+    let changed = false;
+    const entries = Object.entries(v).map(([key, item]) => {
+      const result = maskDeep(item, mask);
+      changed ||= result.changed;
+      return [key, result.value];
+    });
+    return changed ? { changed, value: Object.fromEntries(entries) } : { changed, value: v };
+  }
+  return { changed: false, value: v };
+}
+
+// src/mask/needles.ts
+var PEM_ARMOR = /^-----(BEGIN|END) [A-Z0-9 ]+-----$/;
+var BASE64_WRAP = 76;
+function needlesFor(value) {
+  const out = /* @__PURE__ */ new Set();
+  const add = (s) => {
+    if (s.length >= MIN_MASK_LENGTH) out.add(s);
+  };
+  if (value.length < MIN_MASK_LENGTH) return [];
+  add(value);
+  add(JSON.stringify(value).slice(1, -1));
+  const url = encodeURIComponent(value);
+  add(url);
+  add(url.replace(/%20/g, "+"));
+  for (const raw of [value, `${value}
+`]) {
+    const b64 = Buffer.from(raw, "utf8").toString("base64");
+    add(b64);
+    add(b64.replace(/=+$/, ""));
+    add(Buffer.from(raw, "utf8").toString("base64url"));
+    if (b64.length > BASE64_WRAP) add(b64.replace(/(.{76})/g, "$1\n").replace(/\n$/, ""));
+  }
+  if (value.includes("\n")) {
+    for (const line of value.split("\n")) {
+      const t = line.replace(/\r$/, "").trim();
+      if (!PEM_ARMOR.test(t)) add(t);
+    }
+  }
+  return [...out];
+}
+
+// src/broker/masks.ts
+function createMaskBook() {
+  const sessions = /* @__PURE__ */ new Map();
+  const maskers = /* @__PURE__ */ new Map();
+  function masker(session, values) {
+    let mask = maskers.get(session);
+    if (mask === void 0) {
+      mask = buildMasker(
+        [...values].map(([value, holders]) => ({ replacement: `<masked ticket=${holders[0]?.ticket ?? "unknown"}>`, needles: needlesFor(value) }))
+      );
+      maskers.set(session, mask);
+    }
+    return mask;
+  }
+  return {
+    arm(session, ticket, issuedAt, value) {
+      let values = sessions.get(session);
+      if (values === void 0) {
+        values = /* @__PURE__ */ new Map();
+        sessions.set(session, values);
+      }
+      const holders = values.get(value) ?? [];
+      if (!holders.some((h) => h.ticket === ticket)) holders.push({ ticket, issuedAt });
+      holders.sort((a, b) => a.issuedAt - b.issuedAt);
+      values.set(value, holders);
+      maskers.delete(session);
+    },
+    drop(session, tickets) {
+      const dropping = new Set(tickets);
+      const dropped = new Map([...dropping].map((t) => [t, "none"]));
+      const values = sessions.get(session);
+      if (values === void 0) return dropped;
+      for (const [value, holders] of values) {
+        const left = holders.filter((h) => !dropping.has(h.ticket));
+        if (left.length === holders.length) continue;
+        for (const h of holders) {
+          if (!dropping.has(h.ticket)) continue;
+          if (left.length === 0) dropped.set(h.ticket, "unmasked");
+          else if (dropped.get(h.ticket) === "none") dropped.set(h.ticket, "kept");
+        }
+        if (left.length === 0) values.delete(value);
+        else values.set(value, left);
+      }
+      if (values.size === 0) sessions.delete(session);
+      maskers.delete(session);
+      return dropped;
+    },
+    holds(session, ticket) {
+      const values = sessions.get(session);
+      if (values === void 0) return false;
+      for (const holders of values.values()) if (holders.some((h) => h.ticket === ticket)) return true;
+      return false;
+    },
+    apply(session, output) {
+      const values = sessions.get(session);
+      if (values === void 0) return { known: false, changed: false, output };
+      const mask = masker(session, values);
+      if (mask === null) return { known: true, changed: false, output };
+      const { changed, value } = maskDeep(output, mask);
+      return { known: true, changed, output: value };
+    },
+    forget(session) {
+      sessions.delete(session);
+      maskers.delete(session);
+    },
+    any: () => sessions.size > 0
+  };
+}
+
+// src/broker/search.ts
+var SEARCH_MAX_HITS = 100;
+var SEARCH_DEADLINE_MS = 6e4;
+var SEARCH_BATCH = 50;
+var EXPIRED = /* @__PURE__ */ Symbol("expired");
+async function search(run, options) {
+  const { clock } = options;
+  const maxHits = options.maxHits ?? SEARCH_MAX_HITS;
+  const batch = options.batch ?? SEARCH_BATCH;
+  const needle = options.query.toLowerCase();
+  const holds = (title) => title !== "" && title.toLowerCase().includes(needle);
+  const results = [];
+  let skipped = 0;
+  const done = (truncated) => ({ results, truncated, skipped });
+  const add = (hit) => {
+    results.push(hit);
+    return results.length >= maxHits;
+  };
+  const vaults = await run((c) => c.listVaults());
+  const deadline = clock.now() + (options.deadlineMs ?? SEARCH_DEADLINE_MS);
+  const call = async (fn) => {
+    const remaining = deadline - clock.now();
+    if (remaining <= 0) return EXPIRED;
+    const pending = run((client) => clock.now() >= deadline ? Promise.resolve(EXPIRED) : fn(client));
+    pending.catch(() => {
+    });
+    let handle;
+    const timer = new Promise((resolve2) => {
+      handle = clock.setTimeout(() => resolve2(EXPIRED), remaining);
+    });
+    try {
+      return await Promise.race([pending, timer]);
+    } finally {
+      clock.clearTimeout(handle);
+    }
+  };
+  const searched = scope(vaults, options.vault);
+  for (const vault of searched) {
+    const listed = await call((c) => c.listItems(vault.id));
+    if (listed === EXPIRED) return done(true);
+    const v = { id: vault.id, title: vault.title };
+    for (let start = 0; start < listed.length; start += batch) {
+      const chunk = listed.slice(start, start + batch);
+      for (const item of chunk) {
+        if (holds(item.title) && add({ vault: v, item: { id: item.id, title: item.title, category: item.category } })) return done(true);
+      }
+      if (!options.fields) continue;
+      const outlines = await call((c) => c.getOutlines(vault.id, chunk.map((item) => item.id)));
+      if (outlines === EXPIRED) return done(true);
+      skipped += outlines.skipped;
+      for (const item of outlines.items) {
+        const sections = new Map(item.sections.map((s) => [s.id, s.title]));
+        for (const f of item.fields) {
+          const section = f.sectionId === void 0 ? void 0 : sections.get(f.sectionId) || void 0;
+          if (!holds(f.title) && !(section !== void 0 && holds(section))) continue;
+          const field = { id: f.id, title: f.title };
+          if (f.sectionId !== void 0) field.sectionId = f.sectionId;
+          if (section !== void 0) field.section = section;
+          if (add({ vault: v, item: { id: item.id, title: item.title, category: item.category }, field })) return done(true);
+        }
+      }
+    }
+  }
+  return done(false);
+}
+function scope(vaults, segment) {
+  if (segment === void 0) return vaults;
+  const found = pickVault(vaults, segment);
+  if (found.length > 1) {
+    throw new LookupError("ambiguous", `Vault ${JSON.stringify(segment)} matches ${found.length} vaults (ids ${found.map((v) => v.id).join(", ")}); use a vault id`);
+  }
+  if (found.length === 0) throw new LookupError("not_found", `No vault ${JSON.stringify(segment)} in this account (its vaults: ${vaultTitles(vaults)})`);
+  return found;
+}
+
 // src/broker/tickets.ts
 import { randomBytes } from "node:crypto";
 var BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -3441,6 +3667,7 @@ var WATCH_INTERVAL_MS = 2e3;
 var PROBE_TIMEOUT_MS = 1e3;
 var STUCK_EXIT_MS = 1e3;
 var REQUEST_READ_TIMEOUT_MS = 3e4;
+var ACK_TIMEOUT_MS = 3e4;
 var LISTEN_ATTEMPTS = 3;
 function fail(code, message) {
   return { ok: false, code, message };
@@ -3519,6 +3746,25 @@ function openBrokerLog(stateDir2) {
     }
   };
 }
+function loggedConnect(connect2, log2, now = Date.now) {
+  const record2 = (result, started) => {
+    try {
+      log2("connect", { result, ms: Math.max(0, now() - started) });
+    } catch {
+    }
+  };
+  return async (account) => {
+    const started = now();
+    try {
+      const client = await connect2(account);
+      record2("ok", started);
+      return client;
+    } catch (err) {
+      record2(mapError(err).code, started);
+      throw err;
+    }
+  };
+}
 function displayType(target) {
   return target.attribute === void 0 ? target.fieldType : `${target.fieldType} (${target.attribute})`;
 }
@@ -3593,6 +3839,7 @@ async function startBroker(options) {
     ...options.operationTimeoutMs === void 0 ? {} : { operationTimeoutMs: options.operationTimeoutMs }
   });
   const clock = options.clock ?? systemClock;
+  const lookupLimits = { now: () => clock.now() };
   const book = createTicketBook(clock);
   const masks = createMaskBook();
   const seen = /* @__PURE__ */ new Map();
@@ -3661,13 +3908,35 @@ async function startBroker(options) {
   }
   async function fields(req) {
     const ref = parseItemRef(req.ref);
-    const described = await pool.run(req.account, (client) => describeItem(client, ref));
+    const described = await pool.run(req.account, (client) => describeItem(client, ref, lookupLimits));
     return { ok: true, op: "fields", ...described };
+  }
+  async function searchItems(req) {
+    const run = (fn) => pool.run(req.account, fn);
+    let found;
+    try {
+      found = await search(run, {
+        query: req.query,
+        fields: req.fields === true,
+        clock,
+        ...req.vault === void 0 ? {} : { vault: req.vault },
+        ...options.searchDeadlineMs === void 0 ? {} : { deadlineMs: options.searchDeadlineMs }
+      });
+    } catch (err) {
+      if (mapError(err).code === "internal") throw new PoolError("internal", "The 1Password search failed");
+      throw err;
+    }
+    const response = { ok: true, op: "search", ...found };
+    while (response.results.length > 0 && Buffer.byteLength(encodeLine(response)) > MAX_LINE_BYTES) {
+      response.results.pop();
+      response.truncated = true;
+    }
+    return response;
   }
   async function issueTickets(req) {
     noteSession(req.session.id);
     const ref = parseFieldRef(req.ref);
-    const { target, value } = await pool.run(req.account, (client) => resolveField(client, ref));
+    const { target, value } = await pool.run(req.account, (client) => resolveField(client, ref, lookupLimits));
     const kind = classify({ fieldType: target.fieldType, attribute: ref.attribute, notes: target.notes, value });
     const issued = book.issue(
       {
@@ -3874,9 +4143,31 @@ async function startBroker(options) {
         book.giveBack(ticket);
         return "closed";
       }
+      const ackMs = options.ackTimeoutMs ?? ACK_TIMEOUT_MS;
+      let ackTimedOut = false;
+      const readAck = async () => {
+        const timer = clock.setTimeout(() => {
+          ackTimedOut = true;
+          socket.destroy();
+        }, ackMs);
+        try {
+          return parseAck(await lines.next().catch(() => null));
+        } finally {
+          clock.clearTimeout(timer);
+        }
+      };
+      const ackTimeout = () => {
+        socket.destroy();
+        if (!forgotten()) {
+          book.receive(ticket);
+          book.deliver(ticket);
+        }
+        return "ack_timeout";
+      };
       socket.write(encodeLine({ ok: true, op: "redeem", value }));
-      const received = parseAck(await lines.next().catch(() => null));
+      const received = await readAck();
       if (received !== "received") {
+        if (ackTimedOut) return ackTimeout();
         book.giveBack(ticket);
         socket.destroy();
         return "not_received";
@@ -3885,13 +4176,16 @@ async function startBroker(options) {
         socket.destroy();
         return "not_applied";
       }
-      const delivered = parseAck(await lines.next().catch(() => null));
+      const delivered = await readAck();
       let result;
       if (forgotten()) {
         result = "session_ended";
+      } else if (delivered !== "delivered" && ackTimedOut) {
+        return ackTimeout();
       } else if (delivered !== "delivered") {
         book.giveBack(ticket);
-        result = "not_delivered";
+        socket.destroy();
+        return "not_delivered";
       } else {
         result = book.deliver(ticket) ? "ok" : "not_applied";
       }
@@ -3920,7 +4214,9 @@ async function startBroker(options) {
     }
     touch();
     try {
-      return req.op === "fields" ? await fields(req) : await issueTickets(req);
+      if (req.op === "fields") return await fields(req);
+      if (req.op === "search") return await searchItems(req);
+      return await issueTickets(req);
     } catch (err) {
       const failure = err instanceof RefError ? { code: "bad_ref", message: err.message } : mapError(err);
       if (failure.code === "displaced") displaced();
@@ -3968,12 +4264,22 @@ async function startBroker(options) {
         return;
       }
       let response;
+      const started = clock.now();
       try {
         response = req === null ? fail("internal", "Malformed request") : await handle(req);
       } catch {
         response = fail("internal", "The broker could not serve this request");
       }
-      log2("request", { op: req?.op ?? "malformed", result: response.ok ? "ok" : response.code });
+      const detail = { op: req?.op ?? "malformed", result: response.ok ? "ok" : response.code };
+      if (req?.op === "search") {
+        detail["ms"] = clock.now() - started;
+        detail["hits"] = response.ok && response.op === "search" ? response.results.length : 0;
+        if (response.ok && response.op === "search") {
+          detail["truncated"] = response.truncated;
+          detail["skipped"] = response.skipped;
+        }
+      }
+      log2("request", detail);
       socket.end(encodeLine(response));
     } finally {
       active -= 1;
@@ -4007,7 +4313,7 @@ var pluginRoot = fileURLToPath(new URL("..", import.meta.url));
 startBroker({
   socketPath: socketPath(stateDir, process.getuid?.() ?? 0, tmpdir(), env["XDG_RUNTIME_DIR"]),
   stateDir,
-  connect: (account) => connectDesktop(account),
+  connect: loggedConnect((account) => connectDesktop(account), log),
   dialog: platformDialog(runCommand, process.platform, pluginRoot),
   lang: env["OP_BRIDGE_LANGUAGE"],
   idleMs: idleWindowMs(env["OP_BRIDGE_IDLE_MINUTES"]),

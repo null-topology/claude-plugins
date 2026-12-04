@@ -161,5 +161,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   await finish(socket, closed, written ? 'delivered' : 'not_delivered');
   return written
     ? 0
-    : failed('not_delivered', 'Delivering the value to stdout failed; the ticket can be redeemed again while its 10 minutes last and it was not released');
+    : failed(
+        'not_delivered',
+        'Delivering the value to stdout failed; the ticket can be redeemed again while its 10 minutes last, unless it was released or the broker had stopped waiting for this redeem (then it is used)',
+      );
 }

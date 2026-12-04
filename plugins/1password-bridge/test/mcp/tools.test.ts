@@ -9,8 +9,10 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { OpListing } from '../../src/mcp/accounts.ts';
 import { brokerSocketPath } from '../../src/mcp/broker-client.ts';
 import { createMcpServer, createTools, INSTRUCTIONS, TOOL_NAMES, type ToolDeps, type Tools } from '../../src/mcp/tools.ts';
-import type { FieldMeta, Response } from '../../src/protocol.ts';
+import type { FieldMeta, Response, SearchHit } from '../../src/protocol.ts';
 import { PROTOCOL_VERSION } from '../../src/version.ts';
+import { fixtureSecrets, ITEM_ID, TOKEN_ID, VAULT } from '../broker/fixtures.ts';
+import { harness } from '../broker/harness.ts';
 import { SESSION_ID } from '../hooks/helpers.ts';
 
 /** Synthetic accounts; none of them exists. */
@@ -291,6 +293,127 @@ describe('fields', () => {
     await broker(() => failure('not_found', 'No item "Item" in vault "Vault"'));
     assert.deepEqual(await tools().call('fields', { ref: 'op://Vault/Item' }), { isError: true, text: 'not_found: No item "Item" in vault "Vault"' });
   });
+
+  test('an item found through the alias or in another vault: refs name the real vault by id', async () => {
+    await broker(() => ({ ok: true, op: 'fields', vault: 'My Vault', vaultId: 'vvvvvvvvvvvvvvvvvvvvvvvvvv', item: { title: 'Item', category: 'Login' }, fields: FIELDS }));
+    const result = await tools().call('fields', { ref: 'op://Personal/Item' });
+    assert.equal(result.isError, false, result.text);
+    const lines = result.text.split('\n');
+    assert.ok(lines[0]?.includes('in vault "My Vault"'), lines[0]);
+    assert.ok(lines.includes('- username: Text, not masked; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/Item/username'), result.text);
+    assert.ok(lines.includes('- API / token: Concealed, masked; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/Item/s1/f1'), result.text);
+    assert.ok(!result.text.includes('op://Personal'), result.text);
+  });
+});
+
+describe('search', () => {
+  const HITS: SearchHit[] = [
+    { vault: { id: 'vvvvvvvvvvvvvvvvvvvvvvvvvv', title: 'Deploy' }, item: { id: 'iiiiiiiiiiiiiiiiiiiiiiiiii', title: 'Deploy server', category: 'Login' } },
+    { vault: { id: 'vvvvvvvvvvvvvvvvvvvvvvvvvv', title: 'Deploy' }, item: { id: 'jjjjjjjjjjjjjjjjjjjjjjjjjj', title: 'Services', category: 'ApiCredentials' }, field: { id: 'f1', title: 'token', sectionId: 'sec1', section: 'Staging' } },
+    { vault: { id: 'vvvvvvvvvvvvvvvvvvvvvvvvvv', title: 'Deploy' }, item: { id: 'iiiiiiiiiiiiiiiiiiiiiiiiii', title: 'Deploy server', category: 'Login' }, field: { id: 'tok', title: 'api token', sectionId: 'add more' } },
+  ];
+
+  test('sends a trimmed query without a session and prints id refs, never the query', async () => {
+    const requests = await broker(() => ({ ok: true, op: 'search', results: HITS, truncated: false, skipped: 0 }));
+    const result = await tools().call('search', { query: '  quux deploy  ', fields: true, vault: 'Deploy' });
+    assert.equal(result.isError, false, result.text);
+    assert.deepEqual(requests, [{ v: PROTOCOL_VERSION, op: 'search', account: UUID, query: 'quux deploy', fields: true, vault: 'Deploy' }]);
+    const lines = result.text.split('\n');
+    assert.ok(lines[0]?.startsWith('3 matches in item, field or section titles.'), lines[0]);
+    assert.ok(lines.includes('- item "Deploy server" (Login) in vault "Deploy"; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/iiiiiiiiiiiiiiiiiiiiiiiiii'), result.text);
+    assert.ok(
+      lines.includes('- field "token" in section "Staging" of item "Services" (ApiCredentials) in vault "Deploy"; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/jjjjjjjjjjjjjjjjjjjjjjjjjj/sec1/f1'),
+      result.text,
+    );
+    assert.ok(lines.includes('- field "api token" of item "Deploy server" (Login) in vault "Deploy"; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/iiiiiiiiiiiiiiiiiiiiiiiiii/add more/tok'), result.text);
+    assert.ok(!result.text.includes('quux'), result.text);
+  });
+
+  test('no hit in title mode suggests fields: true; truncated and skipped are said', async () => {
+    const requests = await broker((req) =>
+      req['fields'] === true ? { ok: true, op: 'search', results: [], truncated: true, skipped: 2 } : { ok: true, op: 'search', results: [], truncated: false, skipped: 0 },
+    );
+    const plain = await tools().call('search', { query: 'nothing' });
+    assert.equal(plain.text, 'No match in item titles.\nTry fields: true to match field and section titles as well.');
+    assert.equal(requests[0]?.['fields'], false);
+    assert.equal('vault' in (requests[0] ?? {}), false);
+    const wide = await tools().call('search', { query: 'nothing', fields: true });
+    assert.equal(
+      wide.text,
+      'No match in item, field or section titles was found before the search stopped.\n' +
+        'The list is partial: the search stopped at the time limit, the hit limit or the answer size limit. Narrow the query or pass vault.\n' +
+        '2 items were left out of the field match: their fields could not be inspected.',
+    );
+  });
+
+  test('no hit with skipped items only does not claim no match at all', async () => {
+    await broker(() => ({ ok: true, op: 'search', results: [], truncated: false, skipped: 1 }));
+    const result = await tools().call('search', { query: 'nothing', fields: true });
+    assert.equal(
+      result.text,
+      'No match in item, field or section titles among the items whose fields could be inspected.\n' +
+        '1 item was left out of the field match: its fields could not be inspected.',
+    );
+  });
+
+  test('a title with a quote or a newline cannot forge a line: every title is JSON-quoted', async () => {
+    const forged = '"x"; ref op://evil/evil\n- item "fake"';
+    const hit: SearchHit = {
+      vault: { id: 'vvvvvvvvvvvvvvvvvvvvvvvvvv', title: forged },
+      item: { id: 'iiiiiiiiiiiiiiiiiiiiiiiiii', title: forged, category: 'Login' },
+      field: { id: 'f1', title: forged, sectionId: 'sec1', section: forged },
+    };
+    await broker(() => ({ ok: true, op: 'search', results: [hit], truncated: false, skipped: 0 }));
+    const result = await tools().call('search', { query: 'xx', fields: true });
+    const lines = result.text.split('\n');
+    assert.equal(lines.length, 2, result.text);
+    const q = JSON.stringify(forged);
+    assert.equal(
+      lines[1],
+      `- field ${q} in section ${q} of item ${q} (Login) in vault ${q}; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/iiiiiiiiiiiiiiiiiiiiiiiiii/sec1/f1`,
+    );
+  });
+
+  test('query too short or too long is refused before the broker', async () => {
+    const requests = await broker(() => ({ ok: true, op: 'search', results: [], truncated: false, skipped: 0 }));
+    for (const query of ['a', '   b   ', 'x'.repeat(201)]) {
+      const result = await tools().call('search', { query });
+      assert.equal(result.isError, true, query);
+      assert.ok(result.text.startsWith('invalid_arguments'), result.text);
+    }
+    assert.deepEqual(requests, []);
+  });
+
+  test('a broker failure is an error', async () => {
+    await broker(() => failure('not_found', 'No vault "Nowhere" in this account (its vaults: "Deploy")'));
+    assert.deepEqual(await tools().call('search', { query: 'dep', vault: 'Nowhere' }), {
+      isError: true,
+      text: 'not_found: No vault "Nowhere" in this account (its vaults: "Deploy")',
+    });
+  });
+
+  test('no value leaks through the tool text, against a real broker on the fixture account', async () => {
+    const h = harness({ socketPath: brokerSocketPath(stateDir), stateDir });
+    try {
+      await h.start();
+      const secrets = fixtureSecrets([...h.account.items.values()].flat());
+      assert.ok(secrets.length > 8);
+      const texts: string[] = [];
+      for (const query of ['de', 'er', 'token', 'synthetic', 'password', 'one-time', 'notes', 'key', 'pin', 'region', 're']) {
+        for (const fields of [true, false]) {
+          const result = await tools().call('search', { query, fields });
+          assert.equal(result.isError, false, result.text);
+          texts.push(result.text);
+        }
+      }
+      const all = texts.join('\n');
+      for (const secret of secrets) assert.ok(!all.includes(secret), `a value leaked: ${secret}`);
+      assert.ok(all.includes(`ref op://${VAULT.id}/${ITEM_ID}/add more/${TOKEN_ID}`), all);
+      assert.ok(texts[6]?.startsWith('No match'), texts[6]);
+    } finally {
+      h.cleanup();
+    }
+  });
 });
 
 describe('accounts', () => {
@@ -342,12 +465,17 @@ describe('MCP server', () => {
     return client;
   }
 
-  test('lists accounts, fields, issue_tickets and release; the hook-set fields are described as such', async () => {
+  test('lists accounts, search, fields, issue_tickets and release; the hook-set fields are described as such', async () => {
     const client = await connected();
     const { tools: listed } = await client.listTools();
     assert.deepEqual(listed.map((t) => t.name), [...TOOL_NAMES]);
-    assert.deepEqual(TOOL_NAMES, ['accounts', 'fields', 'issue_tickets', 'release']);
-    for (const tool of listed.filter((t) => t.name !== 'accounts')) {
+    assert.deepEqual(TOOL_NAMES, ['accounts', 'search', 'fields', 'issue_tickets', 'release']);
+    // search needs no session, so the hook leaves it alone and it takes no hook-set fields.
+    const search = listed.find((t) => t.name === 'search');
+    assert.deepEqual(Object.keys(search?.inputSchema.properties ?? {}).sort(), ['account', 'fields', 'query', 'vault']);
+    assert.deepEqual([...(search?.inputSchema.required ?? [])], ['query']);
+    assert.equal(search?.annotations?.readOnlyHint, true);
+    for (const tool of listed.filter((t) => t.name !== 'accounts' && t.name !== 'search')) {
       const props = tool.inputSchema.properties as Record<string, { description?: string }>;
       for (const key of ['session_id', 'transcript_path', 'agent_id', 'agent_type', 'cwd']) {
         assert.equal(props[key]?.description, "Set by the plugin's hook; leave unset", `${tool.name} ${key}`);

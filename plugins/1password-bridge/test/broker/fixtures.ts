@@ -3,7 +3,10 @@
  * marked `synthetic` so a test can assert none of them leaks.
  */
 
-import type { AccountClient, ItemInfo } from '../../src/broker/onepassword.ts';
+import { accountClient, type AccountClient, type ItemInfo, type SdkClient, type VaultInfo } from '../../src/broker/onepassword.ts';
+
+/** What the fake `getItem` throws for an id its vault does not hold: no wording any code may key on. */
+export const UNRECOGNISED_SDK_ERROR = 'synthetic SDK failure 0x2a';
 
 export const VAULT = { id: 'qwertyuiopasdfghjklzxcvbnm', title: 'Deploy' };
 export const OTHER_VAULT = { id: 'mnbvcxzlkjhgfdsapoiuytrewq', title: 'Private' };
@@ -94,14 +97,14 @@ export function duplicateItems(): ItemInfo[] {
 }
 
 export interface FakeAccount extends AccountClient {
-  /** Every call, as `listVaults`, `listItems <vault>` or `getItem <vault> <item>`. */
+  /** Every call, as `listVaults`, `listItems <vault>`, `getItem <vault> <item>` or `getOutlines <vault> <item,…>`. */
   calls: string[];
   /** The items of each vault by vault id; tests may replace them between calls. */
   items: Map<string, ItemInfo[]>;
 }
 
 export function fakeAccount(
-  vaults: { id: string; title: string }[] = [VAULT, OTHER_VAULT],
+  vaults: VaultInfo[] = [VAULT, OTHER_VAULT],
   items: Record<string, ItemInfo[]> = {
     [VAULT.id]: [loginItem(), servicesItem(), sshItem(), noteItem(), ...duplicateItems()],
     [OTHER_VAULT.id]: [],
@@ -123,8 +126,51 @@ export function fakeAccount(
     async getItem(vaultId, itemId) {
       calls.push(`getItem ${vaultId} ${itemId}`);
       const item = (map.get(vaultId) ?? []).find((i) => i.id === itemId);
-      if (item === undefined) throw new Error('item not found');
+      // As the SDK does for an id the vault does not hold: an error `mapError` does not recognise.
+      if (item === undefined) throw new Error(UNRECOGNISED_SDK_ERROR);
       return structuredClone(item);
     },
+    async getOutlines(vaultId, itemIds) {
+      calls.push(`getOutlines ${vaultId} ${itemIds.join(',')}`);
+      // Full items, values included, go through the real adapter: a search test sees what the SDK would hand it.
+      return accountClient(fullItemsSdk(map.get(vaultId) ?? [])).getOutlines(vaultId, itemIds);
+    },
   };
+}
+
+/** An SDK client whose `getAll` answers with whole items, values and notes included, and `itemNotFound` for the rest. */
+export function fullItemsSdk(held: readonly ItemInfo[]): SdkClient {
+  return {
+    vaults: { list: async () => [] },
+    items: {
+      list: async () => [],
+      get: async () => {
+        throw new Error(UNRECOGNISED_SDK_ERROR);
+      },
+      getAll: async (_vaultId, itemIds) => ({
+        individualResponses: itemIds.map((id) => {
+          const item = held.find((i) => i.id === id);
+          return item === undefined ? { error: { type: 'itemNotFound' } } : { content: structuredClone(item), error: null };
+        }),
+      }),
+    },
+  };
+}
+
+/** Every secret string the fixture items carry: field values, notes, and string leaves of field details' content (not its type tag). */
+export function fixtureSecrets(items: readonly ItemInfo[]): string[] {
+  const out = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (typeof v === 'string') out.add(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (typeof v === 'object' && v !== null) Object.values(v).forEach(walk);
+  };
+  for (const item of items) {
+    if (item.notes !== '') out.add(item.notes);
+    for (const f of item.fields) {
+      out.add(f.value);
+      walk((f.details as { content?: unknown } | undefined)?.content);
+    }
+  }
+  return [...out];
 }

@@ -1,6 +1,6 @@
 ---
 name: using-secrets
-description: Use when a command needs a secret kept in 1Password (an API token, a password, a key, a one-time code), when the user asks to use or pass such a credential or to write one into a file, and whenever Bash output shows an "op-bridge:" error, an "[exit N]" last line, a "<masked ticket=…>" label or a "[1password-bridge: …]" note. Covers fields, issue_tickets, "$(op-bridge redeem …)", reading failures, release, and when the next step is the user's.
+description: Use when a command needs a secret kept in 1Password (an API token, a password, a key, a one-time code), when the user asks to use or pass such a credential or to write one into a file, and whenever Bash output shows an "op-bridge:" error, an "[exit N]" last line, a "<masked ticket=…>" label or a "[1password-bridge: …]" note. Covers search, fields, issue_tickets, "$(op-bridge redeem …)", reading failures, release, and when the next step is the user's.
 ---
 
 # Using 1Password secrets in commands
@@ -13,9 +13,18 @@ read what comes back, and which answers belong to the user.
 - Look up only a credential the user asked for: an item they named, or one they asked you to find
   ("find the Cloudflare token"). A lookup on your own initiative is credential exploration, which
   auto mode may block: when the work needs a secret the user did not mention, ask them first.
-- You need the vault and the item. No tool searches 1Password: use what the user named, and ask
-  when they named nothing or the name is ambiguous. `fields` with `op://<vault>/<item>` lists the
-  fields with ready refs; `accounts` helps when more than one account exists.
+- You need the vault and the item. Do not guess a ref: when the user named an item but not its
+  exact title or vault, `search` with a part of the title finds it and returns id-based refs. It
+  matches and returns titles only, never values. Add `fields: true` to match field and section
+  titles too ("which item holds the staging token"); that reads every item of the searched vaults
+  through the app and is slow on a large account, so pass `vault` when you know it. Ask the user
+  when the search finds nothing or several plausible items.
+- `fields` with `op://<vault>/<item>` (or an item ref from `search`) lists the fields with ready
+  refs; `accounts` helps when more than one account exists.
+- The vault `Personal`, `Private` or `Employee` names the user's personal vault, whatever it is
+  called, only when no vault has that title (a vault titled like the alias wins) and the account has
+  exactly one vault 1Password reports as personal; otherwise use the vault's title or id. When `fields` finds the item through that alias or in another vault than
+  the ref named, its refs name the real vault by id: pass those on, not the ref you started with.
 - Pass the ref from `fields` to `issue_tickets`. For a current one-time code add `?attribute=otp`:
   the bare ref of a one-time password field is its seed.
 - The reason is what the user reads in the window before approving, so name the command and its
@@ -85,12 +94,18 @@ PW="$(op-bridge redeem tkt_…)" && PGPASSWORD="$PW" psql -h db.internal -U app 
 | `not_owner` (13) | If the message says `CLAUDE_CODE_SESSION_ID` is not set or is not a session id, the setup is broken: tell the user. Otherwise another agent or session holds the ticket: issue your own. |
 | `field_gone` (19) | The field no longer resolves. Run `fields` again, and ask the user if it moved. |
 | `broker_down` (20) | The broker is not reachable and its tickets may be gone. Issue a new ticket once; if it repeats, tell the user. |
-| `not_delivered` (21) | Writing stdout failed. The ticket stays usable while its 10 minutes last and it is not released: rerun with the value captured in `"$(…)"`; a new window opens. |
+| `not_delivered` (21) | Writing stdout failed. The ticket stays usable while its 10 minutes last and it is not released: rerun with the value captured in `"$(…)"`; a new window opens. If the redeem then fails with `used`, the broker had stopped waiting for that command (30 s) and ended the ticket: issue a new one. |
 | `not_set_up` (22) | This shell lacks the plugin's session setup: an older version's SessionStart hook ran for this session. Nothing was sent and the ticket is unchanged. Do not retry: tell the user to run `/reload-plugins` and then `/clear`, or to restart the session. |
 | `usage` (2) | Bad arguments (check the ticket id), or stdout is closed or `/dev/null`: capture the value in `"$(…)"`. The ticket is unchanged. |
 | other (1) | Read the message. A missing window backend, a 1Password refusal or an untrusted socket is the user's to fix: tell them. |
 
-- `fields` and `issue_tickets` refuse with `<code>: <message>`:
+- `search` answers "The list is partial" when it stopped at 100 hits, after 60 seconds or at the
+  answer size limit: narrow the query or pass `vault`. "No match … was found before the search
+  stopped" means the search did not finish, not that nothing matches. Items whose fields could not
+  be inspected are counted, not listed.
+- `search` opens no approval window, but on a cold account or a locked app 1Password may ask the
+  user to authorize.
+- `search`, `fields` and `issue_tickets` refuse with `<code>: <message>`:
   - `not_found`, `ambiguous` (the message lists ids to use), `bad_ref`, `invalid_arguments` and
     `account` are yours to fix from the message; ask the user when the item or the account
     remains unclear.

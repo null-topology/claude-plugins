@@ -163,7 +163,7 @@ describe('op-bridge redeem', () => {
       unsubscribe('net.client.socket', watch);
     }
     assert.deepEqual(result, { code: 0, stdout: VALUE, errors: [] });
-    assert.deepEqual(requests[0], { v: 2, op: 'redeem', ticket: TICKET, session: SESSION });
+    assert.deepEqual(requests[0], { v: 3, op: 'redeem', ticket: TICKET, session: SESSION });
     assert.deepEqual(events, ['received sent', 'stdout write', 'received', 'stdout written', 'delivered']);
   });
 
@@ -184,7 +184,7 @@ describe('op-bridge redeem', () => {
     assert.equal(result.code, EXIT_CODES.not_delivered);
     assert.deepEqual(acks, ['received', 'not_delivered']);
     assert.deepEqual(result.errors, [
-      'op-bridge: not_delivered: Delivering the value to stdout failed; the ticket can be redeemed again while its 10 minutes last and it was not released',
+      'op-bridge: not_delivered: Delivering the value to stdout failed; the ticket can be redeemed again while its 10 minutes last, unless it was released or the broker had stopped waiting for this redeem (then it is used)',
     ]);
     assert.ok(!result.errors.join('').includes(VALUE));
   });

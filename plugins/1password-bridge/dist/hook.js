@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 // src/version.ts
-var PROTOCOL_VERSION = 2;
+var PROTOCOL_VERSION = 3;
 
 // src/paths.ts
 var STATE_DIR_NAME = "1password-bridge";
@@ -337,6 +337,24 @@ function parseField(v) {
   if (section !== void 0) field.section = section;
   return field;
 }
+function parseHit(v) {
+  if (!isObject(v)) return null;
+  const { vault, item, field } = v;
+  if (!isObject(vault) || !isString(vault["id"]) || !isString(vault["title"])) return null;
+  if (!isObject(item) || !isString(item["id"]) || !isString(item["title"]) || !isString(item["category"])) return null;
+  const hit = {
+    vault: { id: vault["id"], title: vault["title"] },
+    item: { id: item["id"], title: item["title"], category: item["category"] }
+  };
+  if (field === void 0) return hit;
+  if (!isObject(field) || !isString(field["id"]) || !isString(field["title"])) return null;
+  const { sectionId, section } = field;
+  if (!isOptionalString(sectionId) || !isOptionalString(section)) return null;
+  hit.field = { id: field["id"], title: field["title"] };
+  if (sectionId !== void 0) hit.field.sectionId = sectionId;
+  if (section !== void 0) hit.field.section = section;
+  return hit;
+}
 function parseResponse(line, op) {
   const m = parseObject(line);
   if (m === null) return null;
@@ -357,15 +375,30 @@ function parseResponse(line, op) {
       return { ok: true, op, accounts: list2, exitsAt };
     }
     case "fields": {
-      const { vault, item, fields } = m;
+      const { vault, vaultId, item, fields } = m;
       if (!isString(vault) || !isObject(item) || !isString(item["title"]) || !isString(item["category"]) || !Array.isArray(fields)) return null;
+      if (!isOptionalString(vaultId)) return null;
       const list2 = [];
       for (const f of fields) {
         const field = parseField(f);
         if (field === null) return null;
         list2.push(field);
       }
-      return { ok: true, op, vault, item: { title: item["title"], category: item["category"] }, fields: list2 };
+      const res = { ok: true, op, vault, item: { title: item["title"], category: item["category"] }, fields: list2 };
+      if (vaultId !== void 0) res.vaultId = vaultId;
+      return res;
+    }
+    case "search": {
+      const { results, truncated, skipped } = m;
+      if (!Array.isArray(results) || typeof truncated !== "boolean") return null;
+      if (typeof skipped !== "number" || !Number.isInteger(skipped) || skipped < 0) return null;
+      const hits = [];
+      for (const r of results) {
+        const hit = parseHit(r);
+        if (hit === null) return null;
+        hits.push(hit);
+      }
+      return { ok: true, op, results: hits, truncated, skipped };
     }
     case "issue_tickets": {
       const { tickets, expiresAt, field } = m;

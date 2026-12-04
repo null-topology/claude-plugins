@@ -2810,8 +2810,8 @@ var require_validate = __commonJS({
           return data;
       }
       let expr = data;
-      const segments = jsonPointer.split("/");
-      for (const segment of segments) {
+      const segments2 = jsonPointer.split("/");
+      for (const segment of segments2) {
         if (segment) {
           data = (0, codegen_1._)`${data}${(0, codegen_1.getProperty)((0, util_1.unescapeJsonPointer)(segment))}`;
           expr = (0, codegen_1._)`${expr} && ${data}`;
@@ -3340,12 +3340,12 @@ var require_utils = __commonJS({
       if (path === "" || path[0] === "/") {
         return removeDotSegments(path);
       }
-      const segments = path.split("/");
-      const last = segments.length - 1;
+      const segments2 = path.split("/");
+      const last = segments2.length - 1;
       const output2 = [];
       let trailingDirectory = false;
       for (let i = 0; i <= last; i++) {
-        const segment = segments[i];
+        const segment = segments2[i];
         if (segment === "." || segment === "..") {
           if (segment === "..") {
             if (output2.length !== 0 && output2[output2.length - 1] !== "..") {
@@ -4686,9 +4686,9 @@ var require_core = __commonJS({
         const rules = this.RULES.all;
         metaSchema = JSON.parse(JSON.stringify(metaSchema));
         for (const jsonPointer of keywordsJsonPointers) {
-          const segments = jsonPointer.split("/").slice(1);
+          const segments2 = jsonPointer.split("/").slice(1);
           let keywords = metaSchema;
-          for (const seg of segments)
+          for (const seg of segments2)
             keywords = keywords[seg];
           for (const key in rules) {
             const rule = rules[key];
@@ -28605,8 +28605,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 // src/version.ts
-var VERSION = "0.2.3";
-var PROTOCOL_VERSION = 2;
+var VERSION = "0.3.0";
+var PROTOCOL_VERSION = 3;
 
 // src/paths.ts
 var STATE_DIR_NAME = "1password-bridge";
@@ -28789,6 +28789,9 @@ import { dirname, join as join2 } from "node:path";
 
 // src/protocol.ts
 var MAX_TICKETS = 5;
+var MAX_REASON_LENGTH = 500;
+var MIN_QUERY_LENGTH = 2;
+var MAX_QUERY_LENGTH = 200;
 var TICKET_ID_PATTERN = /^tkt_[a-z2-7]{16}$/;
 var FAILURE_CODES = [
   "denied",
@@ -28892,6 +28895,24 @@ function parseField(v) {
   if (section !== void 0) field.section = section;
   return field;
 }
+function parseHit(v) {
+  if (!isObject2(v)) return null;
+  const { vault, item, field } = v;
+  if (!isObject2(vault) || !isString(vault["id"]) || !isString(vault["title"])) return null;
+  if (!isObject2(item) || !isString(item["id"]) || !isString(item["title"]) || !isString(item["category"])) return null;
+  const hit = {
+    vault: { id: vault["id"], title: vault["title"] },
+    item: { id: item["id"], title: item["title"], category: item["category"] }
+  };
+  if (field === void 0) return hit;
+  if (!isObject2(field) || !isString(field["id"]) || !isString(field["title"])) return null;
+  const { sectionId, section } = field;
+  if (!isOptionalString(sectionId) || !isOptionalString(section)) return null;
+  hit.field = { id: field["id"], title: field["title"] };
+  if (sectionId !== void 0) hit.field.sectionId = sectionId;
+  if (section !== void 0) hit.field.section = section;
+  return hit;
+}
 function parseResponse(line, op) {
   const m = parseObject(line);
   if (m === null) return null;
@@ -28912,15 +28933,30 @@ function parseResponse(line, op) {
       return { ok: true, op, accounts: list, exitsAt };
     }
     case "fields": {
-      const { vault, item, fields } = m;
+      const { vault, vaultId, item, fields } = m;
       if (!isString(vault) || !isObject2(item) || !isString(item["title"]) || !isString(item["category"]) || !Array.isArray(fields)) return null;
+      if (!isOptionalString(vaultId)) return null;
       const list = [];
       for (const f of fields) {
         const field = parseField(f);
         if (field === null) return null;
         list.push(field);
       }
-      return { ok: true, op, vault, item: { title: item["title"], category: item["category"] }, fields: list };
+      const res = { ok: true, op, vault, item: { title: item["title"], category: item["category"] }, fields: list };
+      if (vaultId !== void 0) res.vaultId = vaultId;
+      return res;
+    }
+    case "search": {
+      const { results, truncated, skipped } = m;
+      if (!Array.isArray(results) || typeof truncated !== "boolean") return null;
+      if (typeof skipped !== "number" || !Number.isInteger(skipped) || skipped < 0) return null;
+      const hits = [];
+      for (const r of results) {
+        const hit = parseHit(r);
+        if (hit === null) return null;
+        hits.push(hit);
+      }
+      return { ok: true, op, results: hits, truncated, skipped };
     }
     case "issue_tickets": {
       const { tickets, expiresAt, field } = m;
@@ -30862,6 +30898,38 @@ var Server = class extends Protocol {
   }
 };
 
+// src/ref.ts
+var RefError = class extends Error {
+  name = "RefError";
+};
+var SCHEME = /^op:\/\//i;
+var ITEM_FORMS = "expected op://<vault>/<item>";
+function refused(ref, problem, forms) {
+  return new RefError(`Invalid secret reference ${JSON.stringify(ref)}: ${problem}; ${forms}`);
+}
+function segments(ref, path, forms) {
+  const parts = path.split("/");
+  if (parts.some((part) => part === "")) {
+    throw refused(ref, "a segment is empty", forms);
+  }
+  return parts;
+}
+function parseItemRef(ref) {
+  if (!SCHEME.test(ref)) {
+    throw refused(ref, "the op:// scheme is missing", ITEM_FORMS);
+  }
+  const rest = ref.replace(SCHEME, "");
+  if (rest.includes("?")) {
+    throw refused(ref, "an item reference takes no query", ITEM_FORMS);
+  }
+  const parts = segments(ref, rest, ITEM_FORMS);
+  if (parts.length !== 2) {
+    throw refused(ref, `${parts.length} segments, an item takes 2`, ITEM_FORMS);
+  }
+  const [vault, item] = parts;
+  return { vault, item };
+}
+
 // src/store/title.ts
 import { readFileSync } from "node:fs";
 function sessionTitle(transcriptPath) {
@@ -30893,7 +30961,7 @@ function sessionTitle(transcriptPath) {
 }
 
 // src/mcp/tools.ts
-var TOOL_NAMES = ["accounts", "fields", "issue_tickets", "release"];
+var TOOL_NAMES = ["accounts", "search", "fields", "issue_tickets", "release"];
 var STATUS_TIMEOUT_MS = 2e3;
 var HOOK_SET = "Set by the plugin's hook; leave unset";
 var hookFields = {
@@ -30904,9 +30972,14 @@ var hookFields = {
   cwd: external_exports.string().optional().describe(HOOK_SET)
 };
 var accountArg = external_exports.string().optional().describe("The account: a UUID, sign-in URL, email or configured name from `accounts`. Optional when only one account is known.");
-var MAX_REASON_LENGTH = 500;
 var SCHEMAS = {
   accounts: external_exports.object({}),
+  search: external_exports.object({
+    query: external_exports.string().trim().min(MIN_QUERY_LENGTH, `must be at least ${MIN_QUERY_LENGTH} characters`).max(MAX_QUERY_LENGTH, `must be at most ${MAX_QUERY_LENGTH} characters`).describe(`Text to look for in item titles, case-insensitive, ${MIN_QUERY_LENGTH}-${MAX_QUERY_LENGTH} characters. Never a secret value: values are not searched.`),
+    vault: external_exports.string().min(1).optional().describe("Search one vault only: its title, its id, or Personal/Private for the personal vault. All vaults when left out."),
+    fields: external_exports.boolean().default(false).describe("Also match field titles and section titles. Slower: it reads every item of the searched vaults through the 1Password app."),
+    account: accountArg
+  }),
   fields: external_exports.object({
     ref: external_exports.string().min(1).describe("The item: op://<vault>/<item>, each segment a title or an id."),
     account: accountArg,
@@ -30926,14 +30999,16 @@ var SCHEMAS = {
 };
 var DESCRIPTIONS = {
   accounts: "List the 1Password accounts this plugin can address and which ones the broker has already authorized (warm). Shows no secrets and opens no window.",
+  search: "Find 1Password items whose title contains the query, case-insensitive; with fields: true also fields whose title or section title contains it. Returns titles and id-based refs to pass to fields or issue_tickets, never a value, and opens no approval window; on a cold account or a locked 1Password app, 1Password may ask the user to authorize. Values are never searched. Field search reads every item of the searched vaults and is slower; pass vault to narrow it. At most 100 hits; a search stops after 60 s and marks a partial list. Use it to find the item the user means instead of guessing a ref.",
   fields: "List the fields of a 1Password item: titles, sections, types, whether a value is masked in Bash output, and a reference to pass to issue_tickets. Shows no values and opens no window, like listing an item without revealing it. Use it only for an item the user named or a credential the user asked to find.",
   issue_tickets: `Claim one 1Password field for a stated purpose by issuing one-use tickets. Returns ticket ids and their expiry, never a value, and opens no window. A ticket belongs to the calling agent, is valid for 10 minutes and serves one use: put "$(op-bridge redeem <ticket>)" inside the command that needs the value, and the user approves that use in a window that shows the command. The reason is shown in that window and is at most ${MAX_REASON_LENGTH} characters; a longer one is refused and no ticket is issued.`,
   release: "Release tickets: an unused ticket is voided, a used ticket's mask is dropped at once. A value delivered by several tickets stays masked until all of them are released. A ticket whose value is on its way to a running command ends used or voided and no longer masks that command's output, though another ticket of this session may still mask the same value. unmasked: at least one value the ticket held is no longer masked by any ticket, and copies of it written earlier to files or logs show it in plain text. mask_kept: every value the ticket held stays masked under another ticket of this session."
 };
-var READ_ONLY = /* @__PURE__ */ new Set(["accounts", "fields"]);
+var READ_ONLY = /* @__PURE__ */ new Set(["accounts", "search", "fields"]);
 var INSTRUCTIONS = [
   "1password-bridge hands the value of a 1Password field to one approved command at a time and masks secret values in Bash output. The masking is a safety net against accidental exposure, not a barrier: deliberate evasion is out of scope, so never try to get around it.",
   "",
+  "- When you do not know an item's exact vault or title, find it with search (titles only, no values, no approval window, though a cold account or a locked app may ask the user to authorize) instead of guessing a ref; add fields: true to match field and section titles, which is slower. A vault segment of Personal, Private or Employee names the personal vault only when no vault has that title and the account has exactly one vault 1Password reports as personal.",
   `- Find a field with fields (no values, no window). Then call issue_tickets with its ref and a concrete reason of at most ${MAX_REASON_LENGTH} characters. It returns ticket ids, never a value, and opens no window. A ticket belongs to the agent that issued it, is valid for 10 minutes and serves one use.`,
   `- Use "$(op-bridge redeem <ticket>)" inside the command that needs the value, for example TOKEN="$(op-bridge redeem tkt_…)" && curl -H "Authorization: Bearer $TOKEN" …. The user approves that use in a window that shows the command. The value is printed once to the command's stdout, and the plugin stores it nowhere.`,
   "- Never echo, print, decode, encode or copy the value, and never write it to a file, a log or a message.",
@@ -30993,10 +31068,20 @@ var RELEASE_TEXT = {
   unknown: "not known to the broker (never issued, or the broker restarted); no mask is left for it",
   not_owner: "belongs to another session; not released"
 };
+function fieldPath(field) {
+  return field.sectionId === void 0 || field.sectionId === "" ? field.id : `${field.sectionId}/${field.id}`;
+}
 function fieldLine(itemRef, field) {
   const title = field.section === void 0 ? field.title : `${field.section} / ${field.title}`;
-  const path = field.sectionId === void 0 || field.sectionId === "" ? field.id : `${field.sectionId}/${field.id}`;
-  return `- ${title}: ${field.type}, ${field.masked ? "masked" : "not masked"}; ref ${itemRef}/${path}`;
+  return `- ${title}: ${field.type}, ${field.masked ? "masked" : "not masked"}; ref ${itemRef}/${fieldPath(field)}`;
+}
+function hitLine(hit) {
+  const q = JSON.stringify;
+  const where = `item ${q(hit.item.title)} (${hit.item.category}) in vault ${q(hit.vault.title)}`;
+  const itemRef = `op://${hit.vault.id}/${hit.item.id}`;
+  if (hit.field === void 0) return `- ${where}; ref ${itemRef}`;
+  const section = hit.field.section === void 0 ? "" : ` in section ${q(hit.field.section)}`;
+  return `- field ${q(hit.field.title)}${section} of ${where}; ref ${itemRef}/${fieldPath(hit.field)}`;
 }
 function accountLine(account, warm) {
   let line = `- ${account.label}: account ${account.id}, ${account.source === "op" ? "from op" : "configured"}`;
@@ -31040,7 +31125,7 @@ function createTools(deps) {
     if (list.length === 0) {
       lines.push(`No 1Password account is known. ${NO_ACCOUNT_HINT}`);
     } else {
-      lines.push('1Password accounts (pass one as "account" to fields and issue_tickets; leave it out when only one is listed):');
+      lines.push('1Password accounts (pass one as "account" to search, fields and issue_tickets; leave it out when only one is listed):');
       for (const account of list) lines.push(accountLine(account, warm));
       if (warm.size > 0) lines.push("Warm: the broker holds a connection the 1Password app already authorized.");
     }
@@ -31049,7 +31134,7 @@ function createTools(deps) {
         listing2.reason === "missing" ? "The op CLI is not installed, so only the configured accounts are listed." : "op account list failed, so only the configured accounts are listed."
       );
     }
-    lines.push(status === void 0 ? "Broker: not running (the first fields or issue_tickets starts it)." : `Broker: running; 1Password access idles out around ${status.exitsAt}.`);
+    lines.push(status === void 0 ? "Broker: not running (the first search, fields or issue_tickets starts it)." : `Broker: running; 1Password access idles out around ${status.exitsAt}.`);
     return lines.join("\n");
   }
   async function fields(args) {
@@ -31061,7 +31146,38 @@ function createTools(deps) {
       `Item "${response.item.title}" (${response.item.category}) in vault "${response.vault}". Values are not shown; pass a ref below to issue_tickets.`
     ];
     if (response.fields.length === 0) lines.push("The item has no fields.");
-    for (const field of response.fields) lines.push(fieldLine(input2.ref, field));
+    const itemRef = response.vaultId === void 0 ? input2.ref : `op://${response.vaultId}/${parseItemRef(input2.ref).item}`;
+    for (const field of response.fields) lines.push(fieldLine(itemRef, field));
+    return lines.join("\n");
+  }
+  async function searchItems(args) {
+    const input2 = parse3(SCHEMAS.search, args);
+    const account = await pickAccount(input2.account);
+    const req = { v: PROTOCOL_VERSION, op: "search", account: account.id, query: input2.query, fields: input2.fields };
+    if (input2.vault !== void 0) req.vault = input2.vault;
+    const response = await ask(req);
+    if (response.op !== "search") throw new ToolFailure("internal", "The broker answered another operation");
+    const scope = input2.fields ? "item, field or section titles" : "item titles";
+    const lines = [];
+    if (response.results.length === 0) {
+      if (response.truncated) lines.push(`No match in ${scope} was found before the search stopped.`);
+      else if (response.skipped > 0) lines.push(`No match in ${scope} among the items whose fields could be inspected.`);
+      else lines.push(`No match in ${scope}.`);
+      if (!input2.fields) lines.push("Try fields: true to match field and section titles as well.");
+    } else {
+      const noun = response.results.length === 1 ? "match" : "matches";
+      lines.push(
+        `${response.results.length} ${noun} in ${scope}. Values are not shown; pass an item ref to fields, or a field ref to issue_tickets.`
+      );
+      for (const hit of response.results) lines.push(hitLine(hit));
+    }
+    if (response.truncated) {
+      lines.push("The list is partial: the search stopped at the time limit, the hit limit or the answer size limit. Narrow the query or pass vault.");
+    }
+    if (response.skipped > 0) {
+      const n = response.skipped;
+      lines.push(`${n} ${n === 1 ? "item was" : "items were"} left out of the field match: ${n === 1 ? "its" : "their"} fields could not be inspected.`);
+    }
     return lines.join("\n");
   }
   async function issueTickets(args) {
@@ -31095,6 +31211,7 @@ function createTools(deps) {
   }
   const handlers = {
     accounts: () => accounts(),
+    search: searchItems,
     fields,
     issue_tickets: issueTickets,
     release

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveStateDir, socketPath } from '../paths.ts';
 import { platformDialog, runCommand } from './dialog.ts';
 import { connectDesktop } from './onepassword.ts';
-import { idleWindowMs, openBrokerLog, startBroker } from './service.ts';
+import { idleWindowMs, loggedConnect, openBrokerLog, startBroker } from './service.ts';
 
 function errorCode(err: unknown): string {
   if (err !== null && typeof err === 'object') {
@@ -31,7 +31,7 @@ const pluginRoot = fileURLToPath(new URL('..', import.meta.url));
 startBroker({
   socketPath: socketPath(stateDir, process.getuid?.() ?? 0, tmpdir(), env['XDG_RUNTIME_DIR']),
   stateDir,
-  connect: (account) => connectDesktop(account),
+  connect: loggedConnect((account) => connectDesktop(account), log),
   dialog: platformDialog(runCommand, process.platform, pluginRoot),
   lang: env['OP_BRIDGE_LANGUAGE'],
   idleMs: idleWindowMs(env['OP_BRIDGE_IDLE_MINUTES']),

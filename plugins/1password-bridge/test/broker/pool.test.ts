@@ -46,6 +46,7 @@ function setup(overrides: Partial<PoolOptions> = {}, clock = new FakeClock()) {
         return [];
       }),
     listItems: async () => [],
+    getOutlines: async () => ({ items: [], skipped: 0 }),
     getItem: async () => {
       throw new Error('unused');
     },
@@ -253,6 +254,7 @@ describe('keep-alive', () => {
             return [];
           },
           listItems: async () => [],
+          getOutlines: async () => ({ items: [], skipped: 0 }),
           getItem: async () => {
             throw new Error('unused');
           },

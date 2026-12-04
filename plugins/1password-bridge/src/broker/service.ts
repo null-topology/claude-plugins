@@ -50,7 +50,8 @@ import { ticketApproval, type Answer, type Dialog } from './dialog.ts';
 import { describeItem, fetchValue, resolveField, type FieldTarget } from './lookup.ts';
 import { createMaskBook } from './masks.ts';
 import type { AccountClient } from './onepassword.ts';
-import { createPool, mapError, systemClock, type Clock } from './pool.ts';
+import { createPool, mapError, PoolError, systemClock, type Clock } from './pool.ts';
+import { search, type RunOnAccount, type SearchResult } from './search.ts';
 import { createTicketBook, type Interrupt } from './tickets.ts';
 
 export const WATCH_INTERVAL_MS = 2000;
@@ -58,6 +59,8 @@ export const PROBE_TIMEOUT_MS = 1000;
 export const STUCK_EXIT_MS = 1000;
 /** How long a connection may take to send its request line. */
 export const REQUEST_READ_TIMEOUT_MS = 30_000;
+/** How long a redeem waits for each acknowledgement of the CLI, `received` and `delivered`. */
+export const ACK_TIMEOUT_MS = 30_000;
 /** A session without a ticket or mask request for this long is forgotten. */
 export { SESSION_FORGET_MS };
 /** How often the broker looks for sessions to forget, at most. */
@@ -91,10 +94,14 @@ export interface BrokerOptions {
   probeTimeoutMs?: number;
   stuckExitMs?: number;
   operationTimeoutMs?: number;
+  /** How long one `search` scans before it answers with what it found (SEARCH_DEADLINE_MS). */
+  searchDeadlineMs?: number;
   /** How long a redeem waits for the board to attribute it (30 s). */
   attributionWaitMs?: number;
   /** How often a waiting redeem reads the board again (500 ms). */
   recheckMs?: number;
+  /** How long a redeem waits for each acknowledgement (ACK_TIMEOUT_MS). */
+  ackTimeoutMs?: number;
 }
 
 export interface Broker {
@@ -103,6 +110,7 @@ export interface Broker {
 }
 
 type RequestOf<K extends Request['op']> = Extract<Request, { op: K }>;
+type RequestResponse<K extends Request['op']> = Extract<Response, { ok: true; op: K }>;
 
 function fail(code: FailureCode, message: string): Failure {
   return { ok: false, code, message };
@@ -199,6 +207,37 @@ export function openBrokerLog(stateDir: string): (event: string, detail?: LogDet
   };
 }
 
+/**
+ * Wraps the pool's `connect` so every desktop authorization attempt leaves a
+ * `connect` event with its result (`ok` or the mapped failure code) and its
+ * duration. The account name and the SDK error text are never logged; the
+ * attempt's own result or error passes through unchanged.
+ */
+export function loggedConnect(
+  connect: (account: string) => Promise<AccountClient>,
+  log: (event: string, detail?: LogDetail) => void,
+  now: () => number = Date.now,
+): (account: string) => Promise<AccountClient> {
+  const record = (result: string, started: number): void => {
+    try {
+      log('connect', { result, ms: Math.max(0, now() - started) });
+    } catch {
+      // Logging is best effort.
+    }
+  };
+  return async (account) => {
+    const started = now();
+    try {
+      const client = await connect(account);
+      record('ok', started);
+      return client;
+    } catch (err) {
+      record(mapError(err).code, started);
+      throw err;
+    }
+  };
+}
+
 function displayType(target: FieldTarget): string {
   return target.attribute === undefined ? target.fieldType : `${target.fieldType} (${target.attribute})`;
 }
@@ -287,6 +326,8 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
     ...(options.operationTimeoutMs === undefined ? {} : { operationTimeoutMs: options.operationTimeoutMs }),
   });
   const clock = options.clock ?? systemClock;
+  // The cross-vault item id scan of a lookup runs on the broker's clock.
+  const lookupLimits = { now: () => clock.now() };
   const book = createTicketBook(clock);
   const masks = createMaskBook();
   /** When each session last made a ticket or mask request. */
@@ -372,15 +413,40 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
 
   async function fields(req: RequestOf<'fields'>): Promise<Response> {
     const ref = parseItemRef(req.ref);
-    const described = await pool.run(req.account, (client) => describeItem(client, ref));
+    const described = await pool.run(req.account, (client) => describeItem(client, ref, lookupLimits));
     return { ok: true, op: 'fields', ...described };
+  }
+
+  async function searchItems(req: RequestOf<'search'>): Promise<Response> {
+    const run: RunOnAccount = (fn) => pool.run(req.account, fn);
+    let found: SearchResult;
+    try {
+      found = await search(run, {
+        query: req.query,
+        fields: req.fields === true,
+        clock,
+        ...(req.vault === undefined ? {} : { vault: req.vault }),
+        ...(options.searchDeadlineMs === undefined ? {} : { deadlineMs: options.searchDeadlineMs }),
+      });
+    } catch (err) {
+      // An `internal` failure carries the SDK's text, which may quote item data; a search answers with a fixed one.
+      if (mapError(err).code === 'internal') throw new PoolError('internal', 'The 1Password search failed');
+      throw err;
+    }
+    const response: RequestResponse<'search'> = { ok: true, op: 'search', ...found };
+    // Titles are unbounded; the answer drops its last hits rather than outgrow a protocol line.
+    while (response.results.length > 0 && Buffer.byteLength(encodeLine(response)) > MAX_LINE_BYTES) {
+      response.results.pop();
+      response.truncated = true;
+    }
+    return response;
   }
 
   async function issueTickets(req: RequestOf<'issue_tickets'>): Promise<Response> {
     // A failed or still pending issue is activity of the session as well (§9).
     noteSession(req.session.id);
     const ref = parseFieldRef(req.ref);
-    const { target, value } = await pool.run(req.account, (client) => resolveField(client, ref));
+    const { target, value } = await pool.run(req.account, (client) => resolveField(client, ref, lookupLimits));
     // The value is read only to classify it; it is dropped here.
     const kind = classify({ fieldType: target.fieldType, attribute: ref.attribute, notes: target.notes, value });
     const issued = book.issue(
@@ -626,10 +692,37 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
         book.giveBack(ticket);
         return 'closed';
       }
+      // A CLI that stops answering would hold the ticket and the connection, so the broker could never
+      // idle out. Each ack read has an absolute deadline (bytes trickling in do not extend it); when it
+      // passes, the socket is destroyed. The value line was written by then, so the broker cannot know
+      // whether it reached the command: the ticket ends used, never unused (§8).
+      const ackMs = options.ackTimeoutMs ?? ACK_TIMEOUT_MS;
+      let ackTimedOut = false;
+      const readAck = async (): Promise<ReturnType<typeof parseAck>> => {
+        const timer = clock.setTimeout(() => {
+          ackTimedOut = true;
+          socket.destroy();
+        }, ackMs);
+        try {
+          return parseAck(await lines.next().catch(() => null));
+        } finally {
+          clock.clearTimeout(timer);
+        }
+      };
+      /** Ends a ticket whose ack did not come in time: sending or received -> used, the mask kept. */
+      const ackTimeout = (): string => {
+        socket.destroy();
+        if (!forgotten()) {
+          book.receive(ticket);
+          book.deliver(ticket);
+        }
+        return 'ack_timeout';
+      };
       socket.write(encodeLine({ ok: true, op: 'redeem', value }));
 
-      const received = parseAck(await lines.next().catch(() => null));
+      const received = await readAck();
       if (received !== 'received') {
+        if (ackTimedOut) return ackTimeout();
         book.giveBack(ticket);
         socket.destroy();
         return 'not_received';
@@ -639,13 +732,16 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
         socket.destroy();
         return 'not_applied';
       }
-      const delivered = parseAck(await lines.next().catch(() => null));
+      const delivered = await readAck();
       let result: string;
       if (forgotten()) {
         result = 'session_ended';
+      } else if (delivered !== 'delivered' && ackTimedOut) {
+        return ackTimeout();
       } else if (delivered !== 'delivered') {
         book.giveBack(ticket);
-        result = 'not_delivered';
+        socket.destroy();
+        return 'not_delivered';
       } else {
         result = book.deliver(ticket) ? 'ok' : 'not_applied';
       }
@@ -676,7 +772,9 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
     }
     touch();
     try {
-      return req.op === 'fields' ? await fields(req) : await issueTickets(req);
+      if (req.op === 'fields') return await fields(req);
+      if (req.op === 'search') return await searchItems(req);
+      return await issueTickets(req);
     } catch (err) {
       const failure = err instanceof RefError ? { code: 'bad_ref' as const, message: err.message } : mapError(err);
       if (failure.code === 'displaced') displaced();
@@ -727,12 +825,23 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
         return;
       }
       let response: Response;
+      const started = clock.now();
       try {
         response = req === null ? fail('internal', 'Malformed request') : await handle(req);
       } catch {
         response = fail('internal', 'The broker could not serve this request');
       }
-      log('request', { op: req?.op ?? 'malformed', result: response.ok ? 'ok' : response.code });
+      const detail: LogDetail = { op: req?.op ?? 'malformed', result: response.ok ? 'ok' : response.code };
+      // A search logs its duration and counts; never its query, vault or hits.
+      if (req?.op === 'search') {
+        detail['ms'] = clock.now() - started;
+        detail['hits'] = response.ok && response.op === 'search' ? response.results.length : 0;
+        if (response.ok && response.op === 'search') {
+          detail['truncated'] = response.truncated;
+          detail['skipped'] = response.skipped;
+        }
+      }
+      log('request', detail);
       socket.end(encodeLine(response));
     } finally {
       active -= 1;

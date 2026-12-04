@@ -6,7 +6,10 @@
  * titles match in different cases, the one written exactly as the segment
  * wins. Anything else that matches more than once is ambiguous, and the error
  * lists the ids to use instead. The field segment `notes` (or `notesPlain`)
- * names the item notes unless a field of the item takes that name.
+ * names the item notes unless a field of the item takes that name. The vault
+ * segments `Personal`, `Private` and `Employee` name the account's personal
+ * vault unless a vault takes the name, and an item id is found in whichever
+ * vault of the account holds it.
  *
  * Every function here calls the SDK through `client`, so the broker runs each
  * one as a single pool operation.
@@ -15,7 +18,8 @@
 import { classify } from '../classify.ts';
 import type { FieldMeta } from '../protocol.ts';
 import type { Attribute, FieldRef, ItemRef } from '../ref.ts';
-import type { AccountClient, ItemInfo } from './onepassword.ts';
+import type { AccountClient, ItemInfo, VaultInfo } from './onepassword.ts';
+import { mapError } from './pool.ts';
 
 /** An attribute the value is read through; `private-key` is the field value itself. */
 export type NamedAttribute = Exclude<Attribute, 'private-key'>;
@@ -59,6 +63,8 @@ export interface ResolvedField {
 
 export interface ItemDescription {
   vault: string;
+  /** The vault's id, set only when the ref's vault segment does not name it by id or title. */
+  vaultId?: string;
   item: { title: string; category: string };
   fields: FieldMeta[];
 }
@@ -69,6 +75,11 @@ const ITEM_ID = /^[a-z0-9]{26}$/;
 const NOTES_ID = 'notes';
 const NOTES_SEGMENTS = new Set(['notes', 'notesplain']);
 const NOTES_TYPE = 'Notes';
+
+/** Vault segments that name the account's personal vault when no vault takes the name. */
+const PERSONAL_ALIASES = new Set(['personal', 'private', 'employee']);
+/** The SDK's `VaultType.Personal`. */
+const PERSONAL_TYPE = 'personal';
 
 type Field = ItemInfo['fields'][number];
 
@@ -91,19 +102,142 @@ function ids(list: readonly { id: string }[]): string {
   return list.map((x) => x.id).join(', ');
 }
 
-async function findVault(client: AccountClient, segment: string): Promise<{ id: string; title: string }> {
-  const found = matches(await client.listVaults(), segment);
-  const [vault] = found;
-  if (vault === undefined) throw new LookupError('not_found', `No vault ${quote(segment)} in this account`);
-  if (found.length > 1) {
-    throw new LookupError('ambiguous', `Vault ${quote(segment)} matches ${found.length} vaults (ids ${ids(found)}); use a vault id`);
-  }
-  return vault;
+/**
+ * The vaults `segment` names: by id, by title, then as an alias of the account's one personal
+ * vault. A vault titled like the alias always wins; zero or several personal vaults mean no alias.
+ */
+export function pickVault(vaults: readonly VaultInfo[], segment: string): VaultInfo[] {
+  const found = matches(vaults, segment);
+  if (found.length > 0 || !PERSONAL_ALIASES.has(segment.toLowerCase())) return found;
+  const personal = vaults.filter((v) => v.vaultType?.toLowerCase() === PERSONAL_TYPE);
+  return personal.length === 1 ? personal : [];
 }
 
-async function findItem(client: AccountClient, vault: { id: string; title: string }, segment: string): Promise<ItemInfo> {
-  if (ITEM_ID.test(segment)) return client.getItem(vault.id, segment);
-  const found = matches(await client.listItems(vault.id), segment);
+export function vaultTitles(vaults: readonly VaultInfo[]): string {
+  return vaults.length === 0 ? 'none' : vaults.map((v) => (v.title === '' ? v.id : quote(v.title))).join(', ');
+}
+
+/**
+ * How long one lookup may spend before it stops listing vaults for an item id. The scan runs
+ * inside one pool operation, so it stays well under the pool's 120 s operation timeout, which
+ * ends the broker.
+ */
+export const SCAN_BUDGET_MS = 60_000;
+
+/** The clock and budget of the cross-vault item id scan; tests inject both. */
+export interface LookupLimits {
+  now?: () => number;
+  scanBudgetMs?: number;
+}
+
+/** When the scan of one lookup must stop, fixed when the lookup starts. */
+interface Scan {
+  now: () => number;
+  until: number;
+  budgetMs: number;
+}
+
+function startScan(limits: LookupLimits | undefined): Scan {
+  const now = limits?.now ?? Date.now;
+  const budgetMs = limits?.scanBudgetMs ?? SCAN_BUDGET_MS;
+  return { now, until: now() + budgetMs, budgetMs };
+}
+
+/**
+ * The first vault of `vaults` but `skip` whose items include `itemId`. `complete` is false when
+ * the scan budget ran out before every vault was listed; the budget is checked before each listing.
+ */
+async function vaultHolding(
+  client: AccountClient,
+  vaults: readonly VaultInfo[],
+  itemId: string,
+  scan: Scan,
+  skip?: string,
+): Promise<{ vault?: VaultInfo; complete: boolean }> {
+  for (const vault of vaults) {
+    if (vault.id === skip) continue;
+    if (scan.now() >= scan.until) return { complete: false };
+    const items = await client.listItems(vault.id);
+    if (items.some((item) => item.id === itemId)) return { vault, complete: true };
+  }
+  return { complete: true };
+}
+
+function noVaultHolds(itemId: string, scan: Scan, complete: boolean): string {
+  if (complete) return `item id ${quote(itemId)} is in no vault of this account; try another account`;
+  return (
+    `item id ${quote(itemId)} is in none of the vaults checked before the ${Math.round(scan.budgetMs / 1000)} s scan ` +
+    'budget ran out; not all vaults of this account were checked'
+  );
+}
+
+/**
+ * The item `ref` names and the vault it is in. An item id the named vault does not hold is
+ * looked up in the account's other vaults, and so is an item id under a vault segment that
+ * names no vault; either way the item resolves in its real vault. `direct` is false when the
+ * ref's vault segment does not name that vault by id or title: the personal vault alias, or
+ * an item id found in another vault.
+ */
+async function findItem(
+  client: AccountClient,
+  ref: { vault: string; item: string },
+  limits?: LookupLimits,
+): Promise<{ vault: VaultInfo; item: ItemInfo; direct: boolean }> {
+  const scan = startScan(limits);
+  const vaults = await client.listVaults();
+  const { vault, item } = await locateItem(client, vaults, ref, scan);
+  return { vault, item, direct: matches(vaults, ref.vault).some((v) => v.id === vault.id) };
+}
+
+async function locateItem(
+  client: AccountClient,
+  vaults: readonly VaultInfo[],
+  ref: { vault: string; item: string },
+  scan: Scan,
+): Promise<{ vault: VaultInfo; item: ItemInfo }> {
+  const found = pickVault(vaults, ref.vault);
+  if (found.length > 1) {
+    throw new LookupError('ambiguous', `Vault ${quote(ref.vault)} matches ${found.length} vaults (ids ${ids(found)}); use a vault id`);
+  }
+  const [vault] = found;
+  const segment = ref.item;
+  const byId = ITEM_ID.test(segment);
+  if (vault === undefined) {
+    const missing = `No vault ${quote(ref.vault)} in this account (its vaults: ${vaultTitles(vaults)})`;
+    if (!byId) throw new LookupError('not_found', missing);
+    const { vault: holder, complete } = await vaultHolding(client, vaults, segment, scan);
+    if (holder === undefined) throw new LookupError('not_found', `${missing}, and ${noVaultHolds(segment, scan, complete)}`);
+    return { vault: holder, item: await client.getItem(holder.id, segment) };
+  }
+  if (!byId) return { vault, item: await pickItem(client, vault, segment, matches(await client.listItems(vault.id), segment)) };
+  try {
+    return { vault, item: await client.getItem(vault.id, segment) };
+  } catch (err) {
+    // The SDK reports an id from another vault as an unrecognised error, so only an `internal` failure looks further.
+    if (err instanceof LookupError || mapError(err).code !== 'internal') throw err;
+    const listed = await client.listItems(vault.id);
+    // The vault holds the item: the failure is real.
+    if (listed.some((item) => item.id === segment)) throw err;
+    const byTitle = matches(listed, segment);
+    if (byTitle.length > 0) return { vault, item: await pickItem(client, vault, segment, byTitle) };
+    const { vault: holder, complete } = await vaultHolding(client, vaults, segment, scan, vault.id);
+    if (holder === undefined) {
+      throw new LookupError(
+        'not_found',
+        `No item ${quote(segment)} in vault ${quote(vault.title)}, and ${noVaultHolds(segment, scan, complete)}`,
+      );
+    }
+    return { vault: holder, item: await client.getItem(holder.id, segment) };
+  }
+}
+
+/** The one item of `found`, fetched; `found` is what `segment` matched in `vault`'s listing. */
+async function pickItem(
+  client: AccountClient,
+  vault: VaultInfo,
+  segment: string,
+  found: readonly { id: string; title: string }[],
+): Promise<ItemInfo> {
   const [item] = found;
   if (item === undefined) throw new LookupError('not_found', `No item ${quote(segment)} in vault ${quote(vault.title)}`);
   if (found.length > 1) {
@@ -113,6 +247,11 @@ async function findItem(client: AccountClient, vault: { id: string; title: strin
     );
   }
   return client.getItem(vault.id, item.id);
+}
+
+/** A field's section id with `''` and absent both read as no section (undefined). */
+function sectionKey(sectionId: string | undefined): string | undefined {
+  return sectionId === '' ? undefined : sectionId;
 }
 
 /** The field `ref` names in `item`, or null for the item notes. */
@@ -131,6 +270,14 @@ function findField(item: ItemInfo, ref: FieldRef): Field | null {
     }
     candidates = item.fields.filter((f) => f.sectionId === section.id);
     where = `section ${quote(ref.section)} of item ${quote(item.title)}`;
+  }
+  if (ref.section === undefined) {
+    // A ref with no section names a section-less field by id (the `fields` path omits the
+    // section for it), so among several fields with that id the unique section-less one wins.
+    const byId = candidates.filter((f) => f.id === ref.field);
+    const sectionless = byId.filter((f) => sectionKey(f.sectionId) === undefined);
+    const [only] = sectionless;
+    if (byId.length > 1 && sectionless.length === 1 && only !== undefined) return only;
   }
   const found = matches(candidates, ref.field);
   const [field] = found;
@@ -194,9 +341,8 @@ function namedAttribute(attribute: Attribute | undefined): NamedAttribute | unde
 }
 
 /** The field `ref` names, with its current value (to classify it before the window). */
-export async function resolveField(client: AccountClient, ref: FieldRef): Promise<ResolvedField> {
-  const vault = await findVault(client, ref.vault);
-  const item = await findItem(client, vault, ref.item);
+export async function resolveField(client: AccountClient, ref: FieldRef, limits?: LookupLimits): Promise<ResolvedField> {
+  const { vault, item } = await findItem(client, ref, limits);
   const field = findField(item, ref);
   const attribute = namedAttribute(ref.attribute);
   const value = field === null ? item.notes : fieldValue(item, field, ref.attribute);
@@ -208,8 +354,8 @@ export async function resolveField(client: AccountClient, ref: FieldRef): Promis
     category: item.category,
     fieldId: field === null ? NOTES_ID : field.id,
     fieldTitle: field === null ? NOTES_ID : field.title,
-    sectionId: field?.sectionId,
-    sectionTitle: field === null ? undefined : sectionTitle(item, field.sectionId),
+    sectionId: field === null ? undefined : sectionKey(field.sectionId),
+    sectionTitle: field === null ? undefined : sectionTitle(item, sectionKey(field.sectionId)),
     fieldType: field === null ? NOTES_TYPE : field.fieldType,
     attribute,
     notes: field === null,
@@ -253,7 +399,11 @@ export async function fetchValue(client: AccountClient, target: FieldTarget): Pr
     throw err;
   }
   if (target.notes) return item.notes;
-  const field = item.fields.find((f) => f.id === target.fieldId);
+  // Field ids are unique within a section only: match the section too, as the lookup did; `''`
+  // and absent are the same "no section" on either side.
+  const field = item.fields.find(
+    (f) => f.id === target.fieldId && sectionKey(f.sectionId) === sectionKey(target.sectionId),
+  );
   if (field === undefined) {
     throw new LookupError('not_found', `Field ${quote(target.fieldTitle)} is no longer in item ${quote(item.title)}`);
   }
@@ -262,9 +412,8 @@ export async function fetchValue(client: AccountClient, target: FieldTarget): Pr
 }
 
 /** The fields of the item `ref` names, as the `fields` answer lists them: no values. */
-export async function describeItem(client: AccountClient, ref: ItemRef): Promise<ItemDescription> {
-  const vault = await findVault(client, ref.vault);
-  const item = await findItem(client, vault, ref.item);
+export async function describeItem(client: AccountClient, ref: ItemRef, limits?: LookupLimits): Promise<ItemDescription> {
+  const { vault, item, direct } = await findItem(client, ref, limits);
   const fields: FieldMeta[] = item.fields.map((f) => {
     const meta: FieldMeta = {
       id: f.id,
@@ -285,5 +434,7 @@ export async function describeItem(client: AccountClient, ref: ItemRef): Promise
       masked: classify({ notes: true, value: item.notes }).masked,
     });
   }
-  return { vault: vault.title, item: { title: item.title, category: item.category }, fields };
+  const description: ItemDescription = { vault: vault.title, item: { title: item.title, category: item.category }, fields };
+  if (!direct) description.vaultId = vault.id;
+  return description;
 }

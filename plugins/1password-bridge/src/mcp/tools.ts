@@ -1,5 +1,5 @@
 /**
- * The MCP tools `accounts`, `fields`, `issue_tickets` and `release`, and the
+ * The MCP tools `accounts`, `search`, `fields`, `issue_tickets` and `release`, and the
  * server that lists them with the usage contract as its instructions.
  *
  * Several sessions run at once; each has its own server process and the
@@ -17,7 +17,19 @@ import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } fr
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { isSessionId } from '../paths.ts';
-import { MAX_TICKETS, type AgentRef, type FieldMeta, type ReleaseResult, type Request, type Response } from '../protocol.ts';
+import {
+  MAX_QUERY_LENGTH,
+  MAX_REASON_LENGTH,
+  MAX_TICKETS,
+  MIN_QUERY_LENGTH,
+  type AgentRef,
+  type FieldMeta,
+  type ReleaseResult,
+  type Request,
+  type Response,
+  type SearchHit,
+} from '../protocol.ts';
+import { parseItemRef } from '../ref.ts';
 import { sessionTitle } from '../store/title.ts';
 import { PROTOCOL_VERSION, VERSION } from '../version.ts';
 import {
@@ -31,7 +43,7 @@ import {
 } from './accounts.ts';
 import { BrokerError, request, type RequestOptions } from './broker-client.ts';
 
-export const TOOL_NAMES = ['accounts', 'fields', 'issue_tickets', 'release'] as const;
+export const TOOL_NAMES = ['accounts', 'search', 'fields', 'issue_tickets', 'release'] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 /** How long `accounts` waits for the broker's `status`. */
@@ -69,11 +81,25 @@ const accountArg = z
   .optional()
   .describe('The account: a UUID, sign-in URL, email or configured name from `accounts`. Optional when only one account is known.');
 
-/** The longest `issue_tickets` reason (spec §5); checked here only, the broker does not. */
-export const MAX_REASON_LENGTH = 500;
+// The longest `issue_tickets` reason lives in the protocol: the tool and the broker both check it.
+export { MAX_REASON_LENGTH };
 
 const SCHEMAS = {
   accounts: z.object({}),
+  search: z.object({
+    query: z
+      .string()
+      .trim()
+      .min(MIN_QUERY_LENGTH, `must be at least ${MIN_QUERY_LENGTH} characters`)
+      .max(MAX_QUERY_LENGTH, `must be at most ${MAX_QUERY_LENGTH} characters`)
+      .describe(`Text to look for in item titles, case-insensitive, ${MIN_QUERY_LENGTH}-${MAX_QUERY_LENGTH} characters. Never a secret value: values are not searched.`),
+    vault: z.string().min(1).optional().describe('Search one vault only: its title, its id, or Personal/Private for the personal vault. All vaults when left out.'),
+    fields: z
+      .boolean()
+      .default(false)
+      .describe('Also match field titles and section titles. Slower: it reads every item of the searched vaults through the 1Password app.'),
+    account: accountArg,
+  }),
   fields: z.object({
     ref: z.string().min(1).describe('The item: op://<vault>/<item>, each segment a title or an id.'),
     account: accountArg,
@@ -102,6 +128,8 @@ const SCHEMAS = {
 const DESCRIPTIONS: Record<ToolName, string> = {
   accounts:
     'List the 1Password accounts this plugin can address and which ones the broker has already authorized (warm). Shows no secrets and opens no window.',
+  search:
+    'Find 1Password items whose title contains the query, case-insensitive; with fields: true also fields whose title or section title contains it. Returns titles and id-based refs to pass to fields or issue_tickets, never a value, and opens no approval window; on a cold account or a locked 1Password app, 1Password may ask the user to authorize. Values are never searched. Field search reads every item of the searched vaults and is slower; pass vault to narrow it. At most 100 hits; a search stops after 60 s and marks a partial list. Use it to find the item the user means instead of guessing a ref.',
   fields:
     'List the fields of a 1Password item: titles, sections, types, whether a value is masked in Bash output, and a reference to pass to issue_tickets. Shows no values and opens no window, like listing an item without revealing it. Use it only for an item the user named or a credential the user asked to find.',
   issue_tickets:
@@ -111,11 +139,12 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     'Release tickets: an unused ticket is voided, a used ticket\'s mask is dropped at once. A value delivered by several tickets stays masked until all of them are released. A ticket whose value is on its way to a running command ends used or voided and no longer masks that command\'s output, though another ticket of this session may still mask the same value. unmasked: at least one value the ticket held is no longer masked by any ticket, and copies of it written earlier to files or logs show it in plain text. mask_kept: every value the ticket held stays masked under another ticket of this session.',
 };
 
-const READ_ONLY: ReadonlySet<ToolName> = new Set(['accounts', 'fields']);
+const READ_ONLY: ReadonlySet<ToolName> = new Set(['accounts', 'search', 'fields']);
 
 export const INSTRUCTIONS = [
   '1password-bridge hands the value of a 1Password field to one approved command at a time and masks secret values in Bash output. The masking is a safety net against accidental exposure, not a barrier: deliberate evasion is out of scope, so never try to get around it.',
   '',
+  '- When you do not know an item\'s exact vault or title, find it with search (titles only, no values, no approval window, though a cold account or a locked app may ask the user to authorize) instead of guessing a ref; add fields: true to match field and section titles, which is slower. A vault segment of Personal, Private or Employee names the personal vault only when no vault has that title and the account has exactly one vault 1Password reports as personal.',
   `- Find a field with fields (no values, no window). Then call issue_tickets with its ref and a concrete reason of at most ${MAX_REASON_LENGTH} characters. It returns ticket ids, never a value, and opens no window. A ticket belongs to the agent that issued it, is valid for 10 minutes and serves one use.`,
   '- Use "$(op-bridge redeem <ticket>)" inside the command that needs the value, for example TOKEN="$(op-bridge redeem tkt_…)" && curl -H "Authorization: Bearer $TOKEN" …. The user approves that use in a window that shows the command. The value is printed once to the command\'s stdout, and the plugin stores it nowhere.',
   '- Never echo, print, decode, encode or copy the value, and never write it to a file, a log or a message.',
@@ -193,10 +222,27 @@ const RELEASE_TEXT: Record<ReleaseResult['result'], string> = {
   not_owner: 'belongs to another session; not released',
 };
 
+/** A field's segments after the item: `[<sectionId>/]<fieldId>`, as lookup resolves them. */
+function fieldPath(field: { id: string; sectionId?: string }): string {
+  return field.sectionId === undefined || field.sectionId === '' ? field.id : `${field.sectionId}/${field.id}`;
+}
+
 function fieldLine(itemRef: string, field: FieldMeta): string {
   const title = field.section === undefined ? field.title : `${field.section} / ${field.title}`;
-  const path = field.sectionId === undefined || field.sectionId === '' ? field.id : `${field.sectionId}/${field.id}`;
-  return `- ${title}: ${field.type}, ${field.masked ? 'masked' : 'not masked'}; ref ${itemRef}/${path}`;
+  return `- ${title}: ${field.type}, ${field.masked ? 'masked' : 'not masked'}; ref ${itemRef}/${fieldPath(field)}`;
+}
+
+/**
+ * One search hit with an id-based ref; titles only, no value. Each title is JSON-quoted, so a
+ * quote or a newline in a title cannot forge a line of the answer.
+ */
+function hitLine(hit: SearchHit): string {
+  const q = JSON.stringify;
+  const where = `item ${q(hit.item.title)} (${hit.item.category}) in vault ${q(hit.vault.title)}`;
+  const itemRef = `op://${hit.vault.id}/${hit.item.id}`;
+  if (hit.field === undefined) return `- ${where}; ref ${itemRef}`;
+  const section = hit.field.section === undefined ? '' : ` in section ${q(hit.field.section)}`;
+  return `- field ${q(hit.field.title)}${section} of ${where}; ref ${itemRef}/${fieldPath(hit.field)}`;
 }
 
 function accountLine(account: Account, warm: ReadonlySet<string>): string {
@@ -247,7 +293,7 @@ export function createTools(deps: ToolDeps): Tools {
     if (list.length === 0) {
       lines.push(`No 1Password account is known. ${NO_ACCOUNT_HINT}`);
     } else {
-      lines.push('1Password accounts (pass one as "account" to fields and issue_tickets; leave it out when only one is listed):');
+      lines.push('1Password accounts (pass one as "account" to search, fields and issue_tickets; leave it out when only one is listed):');
       for (const account of list) lines.push(accountLine(account, warm));
       if (warm.size > 0) lines.push('Warm: the broker holds a connection the 1Password app already authorized.');
     }
@@ -258,7 +304,7 @@ export function createTools(deps: ToolDeps): Tools {
           : 'op account list failed, so only the configured accounts are listed.',
       );
     }
-    lines.push(status === undefined ? 'Broker: not running (the first fields or issue_tickets starts it).' : `Broker: running; 1Password access idles out around ${status.exitsAt}.`);
+    lines.push(status === undefined ? 'Broker: not running (the first search, fields or issue_tickets starts it).' : `Broker: running; 1Password access idles out around ${status.exitsAt}.`);
     return lines.join('\n');
   }
 
@@ -271,7 +317,41 @@ export function createTools(deps: ToolDeps): Tools {
       `Item "${response.item.title}" (${response.item.category}) in vault "${response.vault}". Values are not shown; pass a ref below to issue_tickets.`,
     ];
     if (response.fields.length === 0) lines.push('The item has no fields.');
-    for (const field of response.fields) lines.push(fieldLine(input.ref, field));
+    // Found through the personal vault alias or in another vault than the ref named: refs name the real vault by id.
+    const itemRef = response.vaultId === undefined ? input.ref : `op://${response.vaultId}/${parseItemRef(input.ref).item}`;
+    for (const field of response.fields) lines.push(fieldLine(itemRef, field));
+    return lines.join('\n');
+  }
+
+  async function searchItems(args: unknown): Promise<string> {
+    const input = parse(SCHEMAS.search, args);
+    const account = await pickAccount(input.account);
+    const req: Extract<Request, { op: 'search' }> = { v: PROTOCOL_VERSION, op: 'search', account: account.id, query: input.query, fields: input.fields };
+    if (input.vault !== undefined) req.vault = input.vault;
+    const response = await ask(req);
+    if (response.op !== 'search') throw new ToolFailure('internal', 'The broker answered another operation');
+    const scope = input.fields ? 'item, field or section titles' : 'item titles';
+    const lines: string[] = [];
+    if (response.results.length === 0) {
+      // A partial search found nothing so far; it does not show that nothing matches.
+      if (response.truncated) lines.push(`No match in ${scope} was found before the search stopped.`);
+      else if (response.skipped > 0) lines.push(`No match in ${scope} among the items whose fields could be inspected.`);
+      else lines.push(`No match in ${scope}.`);
+      if (!input.fields) lines.push('Try fields: true to match field and section titles as well.');
+    } else {
+      const noun = response.results.length === 1 ? 'match' : 'matches';
+      lines.push(
+        `${response.results.length} ${noun} in ${scope}. Values are not shown; pass an item ref to fields, or a field ref to issue_tickets.`,
+      );
+      for (const hit of response.results) lines.push(hitLine(hit));
+    }
+    if (response.truncated) {
+      lines.push('The list is partial: the search stopped at the time limit, the hit limit or the answer size limit. Narrow the query or pass vault.');
+    }
+    if (response.skipped > 0) {
+      const n = response.skipped;
+      lines.push(`${n} ${n === 1 ? 'item was' : 'items were'} left out of the field match: ${n === 1 ? 'its' : 'their'} fields could not be inspected.`);
+    }
     return lines.join('\n');
   }
 
@@ -308,6 +388,7 @@ export function createTools(deps: ToolDeps): Tools {
 
   const handlers: Record<ToolName, (args: unknown) => Promise<string>> = {
     accounts: () => accounts(),
+    search: searchItems,
     fields,
     issue_tickets: issueTickets,
     release,

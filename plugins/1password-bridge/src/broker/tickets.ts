@@ -8,6 +8,8 @@
  * TTL expires an unused or waiting one, and `release` voids it. A release
  * while sending or received marks the ticket `released` instead: it then ends
  * used or voided, never unused. A field gone at approve voids the ticket.
+ * An acknowledgement that does not come in time after the value was written
+ * ends the ticket used: the broker cannot know whether it was delivered.
  * Anything else that ends a redeem gives the ticket back: unused while its
  * TTL holds, expired after. The TTL is not applied while sending or received.
  * An answer (approve or deny) at or after the TTL expires a waiting ticket,

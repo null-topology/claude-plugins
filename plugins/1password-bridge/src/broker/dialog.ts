@@ -239,21 +239,26 @@ export interface TicketApprovalDetails {
   commands: readonly AttributedCommand[];
 }
 
-/** The window for one `redeem`, labelled in `lang`; the reason, commands, directories and agent go through `shownText`. */
+/**
+ * The window for one `redeem`, labelled in `lang`. Every text it shows goes through `shownText`:
+ * the reason, commands and directories with their own whitespace, every other row as one line,
+ * since a session title or a vault, item, section or field name can hold any character.
+ */
 export function ticketApproval(d: TicketApprovalDetails, lang: string | undefined): Approval {
   const t = strings(lang);
   const rows: Approval['rows'] = [];
-  if (d.session.title !== undefined && d.session.title !== '') rows.push([t.session, d.session.title]);
-  rows.push([t.sessionId, d.session.id, true]);
-  rows.push([t.agent, d.agent.id === 'main' ? 'main' : shownText(`subagent · ${d.agent.type ?? d.agent.id}`, 'line')]);
+  const line = (text: string): string => shownText(text, 'line');
+  if (d.session.title !== undefined && d.session.title !== '') rows.push([t.session, line(d.session.title)]);
+  rows.push([t.sessionId, line(d.session.id), true]);
+  rows.push([t.agent, d.agent.id === 'main' ? 'main' : line(`subagent · ${d.agent.type ?? d.agent.id}`)]);
   if (d.session.startDir !== undefined && d.session.startDir !== '') rows.push([t.startDir, shownText(d.session.startDir, 'cwd'), true]);
-  rows.push([t.account, d.account]);
-  rows.push([t.vault, d.vault]);
-  rows.push([t.item, `${d.item} · ${d.category}`]);
-  if (d.section !== undefined && d.section !== '') rows.push([t.section, d.section]);
-  rows.push([t.field, d.field]);
-  rows.push([t.type, typeLabel(d.fieldType, d.kind, lang)]);
-  rows.push([t.ticket, d.ticket, true]);
+  rows.push([t.account, line(d.account)]);
+  rows.push([t.vault, line(d.vault)]);
+  rows.push([t.item, line(`${d.item} · ${d.category}`)]);
+  if (d.section !== undefined && d.section !== '') rows.push([t.section, line(d.section)]);
+  rows.push([t.field, line(d.field)]);
+  rows.push([t.type, line(typeLabel(d.fieldType, d.kind, lang))]);
+  rows.push([t.ticket, line(d.ticket), true]);
   return {
     title: t.windowTitle,
     reason: shownText(d.reason, 'reason'),

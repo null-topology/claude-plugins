@@ -36,6 +36,10 @@ function fakeSdkClient(calls: unknown[][]): SdkClient {
           ],
         };
       },
+      async getAll(vaultId, itemIds) {
+        calls.push(['items.getAll', vaultId, itemIds]);
+        return { individualResponses: [] };
+      },
     },
   };
 }
@@ -45,6 +49,20 @@ describe('accountClient', () => {
     const calls: unknown[][] = [];
     assert.deepEqual(await accountClient(fakeSdkClient(calls)).listVaults(), [{ id: 'v1', title: 'Vault' }]);
     assert.deepEqual(calls, [['vaults.list']]);
+  });
+
+  test('carries the vault type when the SDK reports one, and drops a null one', async () => {
+    const sdk = fakeSdkClient([]);
+    sdk.vaults.list = async () => [
+      { id: 'v1', title: 'Private', vaultType: 'personal' },
+      { id: 'v2', title: 'Shared', vaultType: null },
+      { id: 'v3', title: 'Old' },
+    ];
+    assert.deepEqual(await accountClient(sdk).listVaults(), [
+      { id: 'v1', title: 'Private', vaultType: 'personal' },
+      { id: 'v2', title: 'Shared' },
+      { id: 'v3', title: 'Old' },
+    ]);
   });
 
   test('lists only active items, as id, title and category', async () => {
@@ -102,9 +120,96 @@ function nullishSdkClient(): SdkClient {
           ],
         };
       },
+      async getAll(vaultId, itemIds) {
+        // The SDK's JSON leaves the unset half of each entry as null; an error carries text that must not travel.
+        return {
+          individualResponses: await Promise.all(
+            itemIds.map(async (id) =>
+              id === LOGIN_ID
+                ? { content: await nullishSdkClient().items.get(vaultId, id), error: null }
+                : id === 'missing'
+                  ? { content: null, error: { type: 'itemNotFound' } }
+                  : id === 'broken'
+                    ? { error: { type: 'internal', message: 'synthetic SDK detail synthetic-token-value' } }
+                    : { content: null, error: null },
+            ),
+          ),
+        };
+      },
     },
   };
 }
+
+describe('getOutlines', () => {
+  test('reads several items in one getAll call and keeps no value, note or detail', async () => {
+    const calls: unknown[][] = [];
+    const sdk = fakeSdkClient(calls);
+    const full = await sdk.items.get('v1', 'i1');
+    sdk.items.getAll = async (vaultId, itemIds) => {
+      calls.push(['items.getAll', vaultId, itemIds]);
+      return { individualResponses: itemIds.map(() => ({ content: structuredClone(full) })) };
+    };
+    calls.length = 0;
+    const outlines = await accountClient(sdk).getOutlines('v1', ['i1', 'i2']);
+    assert.deepEqual(calls, [['items.getAll', 'v1', ['i1', 'i2']]]);
+    assert.equal(outlines.skipped, 0);
+    assert.deepEqual(outlines.items[0], {
+      id: 'i1',
+      title: 'Item',
+      category: 'Login',
+      sections: [{ id: 's1', title: 'Section' }],
+      fields: [
+        { id: 'f1', title: 'token', sectionId: 's1', fieldType: 'Concealed' },
+        { id: 'f2', title: 'otp', fieldType: 'Totp' },
+      ],
+    });
+    const text = JSON.stringify(outlines);
+    for (const secret of ['synthetic-value', 'otpauth://synthetic', '000000', 'synthetic notes', 'ignored', 'vaultId']) {
+      assert.equal(text.includes(secret), false, secret);
+    }
+  });
+
+  test('an entry with an error counts as skipped even when it also carries an item; neither is copied', async () => {
+    const calls: unknown[][] = [];
+    const sdk = fakeSdkClient(calls);
+    const full = await sdk.items.get('v1', 'i1');
+    sdk.items.getAll = async (_vaultId, itemIds) => ({
+      individualResponses: itemIds.map((id) =>
+        id === 'i2'
+          ? { content: { ...structuredClone(full), id: 'i2', title: 'Half read' }, error: { type: 'internal', message: 'synthetic-error-text' } }
+          : { content: structuredClone(full), error: null },
+      ),
+    });
+    const outlines = await accountClient(sdk).getOutlines('v1', ['i1', 'i2']);
+    assert.equal(outlines.skipped, 1);
+    assert.deepEqual(outlines.items.map((i) => i.id), ['i1']);
+    const text = JSON.stringify(outlines);
+    for (const absent of ['synthetic-error-text', 'Half read', 'internal']) assert.equal(text.includes(absent), false, absent);
+  });
+
+  test('an entry with null error and an item counts as read; an error or an empty entry counts as skipped, its text dropped', async () => {
+    const outlines = await accountClient(nullishSdkClient()).getOutlines('v1', [LOGIN_ID, 'missing', 'broken', 'empty']);
+    assert.equal(outlines.skipped, 3);
+    assert.deepEqual(outlines.items, [
+      {
+        id: LOGIN_ID,
+        title: 'Login',
+        category: 'Login',
+        sections: [
+          { id: 's1', title: 'Extra' },
+          { id: 's2', title: '' },
+        ],
+        fields: [
+          { id: 'username', title: 'username', fieldType: 'Text' },
+          { id: 'password', title: 'password', fieldType: 'Concealed' },
+          { id: 'f3', title: 'token', sectionId: 's1', fieldType: 'Concealed' },
+        ],
+      },
+    ]);
+    const text = JSON.stringify(outlines);
+    for (const secret of ['synthetic', 'itemNotFound', 'internal']) assert.equal(text.includes(secret), false, secret);
+  });
+});
 
 describe('SDK nulls', () => {
   test('a field outside any section, sent with sectionId null, lists without sectionId and the answer parses', async () => {

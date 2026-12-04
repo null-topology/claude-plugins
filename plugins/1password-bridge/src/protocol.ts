@@ -26,6 +26,9 @@ export interface AgentRef {
 export type Request =
   | { v: typeof PROTOCOL_VERSION; op: 'status' }
   | { v: typeof PROTOCOL_VERSION; op: 'fields'; account: string; ref: string }
+  // `query`: trimmed, MIN_QUERY_LENGTH to MAX_QUERY_LENGTH characters. `vault`: a vault segment as in a ref.
+  // `fields`: match field and section titles too, which reads every item of the searched vaults.
+  | { v: typeof PROTOCOL_VERSION; op: 'search'; account: string; query: string; vault?: string; fields?: boolean }
   | {
       v: typeof PROTOCOL_VERSION;
       op: 'issue_tickets';
@@ -47,6 +50,16 @@ export type Request =
 
 /** The most tickets one `issue_tickets` creates. */
 export const MAX_TICKETS = 5;
+
+/**
+ * The longest `issue_tickets` reason (spec §5), in UTF-16 code units (`string.length`), as the
+ * MCP tool counts it. The broker checks it too, so a client that skips the tool cannot pass more.
+ */
+export const MAX_REASON_LENGTH = 500;
+
+/** The shortest and the longest `search` query once trimmed, in UTF-16 code units, as the MCP tool counts. */
+export const MIN_QUERY_LENGTH = 2;
+export const MAX_QUERY_LENGTH = 200;
 
 export const TICKET_ID_PATTERN = /^tkt_[a-z2-7]{16}$/;
 
@@ -94,6 +107,13 @@ export interface FieldMeta {
   masked: boolean;
 }
 
+/** One `search` hit: an item, or one of its fields when `field` is set. It carries no value. */
+export interface SearchHit {
+  vault: { id: string; title: string };
+  item: { id: string; title: string; category: string };
+  field?: { id: string; title: string; sectionId?: string; section?: string };
+}
+
 /** What `issue_tickets` resolved, as a preview: the value fetched at approve decides masking. */
 export interface FieldSummary {
   vault: string;
@@ -121,7 +141,11 @@ export type Response =
        */
       exitsAt: string;
     }
-  | { ok: true; op: 'fields'; vault: string; item: { title: string; category: string }; fields: FieldMeta[] }
+  // `vaultId`: set only when the item was found in a vault the ref's vault segment does not name by
+  // id or title (the personal vault alias, or an item id held by another vault); refs then use it.
+  | { ok: true; op: 'fields'; vault: string; vaultId?: string; item: { title: string; category: string }; fields: FieldMeta[] }
+  // `truncated`: the hit cap or the deadline stopped the scan. `skipped`: items 1Password could not read.
+  | { ok: true; op: 'search'; results: SearchHit[]; truncated: boolean; skipped: number }
   | { ok: true; op: 'issue_tickets'; tickets: string[]; expiresAt: string; field: FieldSummary }
   | { ok: true; op: 'redeem'; value: string }
   // `known: false`: the broker lacks the mask of a requested ticket, or holds none for the session; `output` is the masked output when `changed`.
@@ -321,9 +345,21 @@ export function parseRequest(line: string): Request | null {
       const { account, ref } = m;
       return isString(account) && isString(ref) ? { v, op: 'fields', account, ref } : null;
     }
+    case 'search': {
+      const { account, query, vault, fields } = m;
+      if (!isString(account) || !isString(query) || !isOptionalString(vault)) return null;
+      if (fields !== undefined && typeof fields !== 'boolean') return null;
+      const trimmed = query.trim();
+      if (trimmed.length < MIN_QUERY_LENGTH || trimmed.length > MAX_QUERY_LENGTH) return null;
+      const req: Extract<Request, { op: 'search' }> = { v, op: 'search', account, query: trimmed };
+      if (vault !== undefined) req.vault = vault;
+      if (fields !== undefined) req.fields = fields;
+      return req;
+    }
     case 'issue_tickets': {
       const { account, accountLabel, ref, reason, count, session, agent } = m;
       if (!isString(account) || !isString(accountLabel) || !isString(ref) || !isString(reason)) return null;
+      if (reason.length > MAX_REASON_LENGTH) return null;
       if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > MAX_TICKETS) return null;
       if (!isObject(session) || !isSession(session['id']) || !isOptionalString(session['title'])) return null;
       if (!isObject(agent) || !isString(agent['id']) || agent['id'] === '' || !isOptionalString(agent['type'])) return null;
@@ -375,6 +411,25 @@ function parseField(v: unknown): FieldMeta | null {
   return field;
 }
 
+function parseHit(v: unknown): SearchHit | null {
+  if (!isObject(v)) return null;
+  const { vault, item, field } = v;
+  if (!isObject(vault) || !isString(vault['id']) || !isString(vault['title'])) return null;
+  if (!isObject(item) || !isString(item['id']) || !isString(item['title']) || !isString(item['category'])) return null;
+  const hit: SearchHit = {
+    vault: { id: vault['id'], title: vault['title'] },
+    item: { id: item['id'], title: item['title'], category: item['category'] },
+  };
+  if (field === undefined) return hit;
+  if (!isObject(field) || !isString(field['id']) || !isString(field['title'])) return null;
+  const { sectionId, section } = field;
+  if (!isOptionalString(sectionId) || !isOptionalString(section)) return null;
+  hit.field = { id: field['id'], title: field['title'] };
+  if (sectionId !== undefined) hit.field.sectionId = sectionId;
+  if (section !== undefined) hit.field.section = section;
+  return hit;
+}
+
 /** A response line to a request of `op`, checked; null when malformed or answering another op. */
 export function parseResponse(line: string, op: Request['op']): Response | null {
   const m = parseObject(line);
@@ -396,15 +451,30 @@ export function parseResponse(line: string, op: Request['op']): Response | null 
       return { ok: true, op, accounts: list, exitsAt };
     }
     case 'fields': {
-      const { vault, item, fields } = m;
+      const { vault, vaultId, item, fields } = m;
       if (!isString(vault) || !isObject(item) || !isString(item['title']) || !isString(item['category']) || !Array.isArray(fields)) return null;
+      if (!isOptionalString(vaultId)) return null;
       const list: FieldMeta[] = [];
       for (const f of fields as unknown[]) {
         const field = parseField(f);
         if (field === null) return null;
         list.push(field);
       }
-      return { ok: true, op, vault, item: { title: item['title'], category: item['category'] }, fields: list };
+      const res: Extract<Response, { op: 'fields' }> = { ok: true, op, vault, item: { title: item['title'], category: item['category'] }, fields: list };
+      if (vaultId !== undefined) res.vaultId = vaultId;
+      return res;
+    }
+    case 'search': {
+      const { results, truncated, skipped } = m;
+      if (!Array.isArray(results) || typeof truncated !== 'boolean') return null;
+      if (typeof skipped !== 'number' || !Number.isInteger(skipped) || skipped < 0) return null;
+      const hits: SearchHit[] = [];
+      for (const r of results as unknown[]) {
+        const hit = parseHit(r);
+        if (hit === null) return null;
+        hits.push(hit);
+      }
+      return { ok: true, op, results: hits, truncated, skipped };
     }
     case 'issue_tickets': {
       const { tickets, expiresAt, field } = m;

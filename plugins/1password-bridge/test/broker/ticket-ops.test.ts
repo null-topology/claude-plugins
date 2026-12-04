@@ -61,6 +61,14 @@ describe('issue_tickets', () => {
     assert.equal(failure(await call(h.options.socketPath, issueRequest({ ref: 'op://Deploy/Deploy server/no such field' }))), 'not_found');
     assert.equal(failure(await call(h.options.socketPath, issueRequest({ ref: 'not a reference' }))), 'bad_ref');
   });
+
+  test('the broker refuses a reason over 500 characters itself, before any lookup', async () => {
+    const res = await call(h.options.socketPath, issueRequest({ reason: 'ж'.repeat(501) }));
+    assert.equal(failure(res), 'internal');
+    assert.deepEqual(h.account.calls, []);
+    const fits = await call(h.options.socketPath, issueRequest({ reason: 'ж'.repeat(500) }));
+    assert.ok(fits !== null && fits.ok && fits.op === 'issue_tickets');
+  });
 });
 
 describe('release', () => {

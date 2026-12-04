@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { encodeAck, encodeLine, FAILURE_CODES, FrameError, lineReader, parseAck, parseRequest, parseResponse, readLine, type Request, type Response } from '../src/protocol.ts';
+import { encodeAck, encodeLine, FAILURE_CODES, FrameError, lineReader, MAX_REASON_LENGTH, parseAck, parseRequest, parseResponse, readLine, type Request, type Response } from '../src/protocol.ts';
 import { PROTOCOL_VERSION } from '../src/version.ts';
 
 const ISSUE: Request = {
@@ -119,7 +119,7 @@ describe('readLine', () => {
   });
 });
 
-describe('protocol v2', () => {
+describe('protocol v3', () => {
   const v = PROTOCOL_VERSION;
   const issue: Request = {
     v,
@@ -133,8 +133,47 @@ describe('protocol v2', () => {
     agent: { id: 'agent-1', type: 'general-purpose' },
   };
 
-  test('the protocol version is 2', () => {
-    assert.equal(PROTOCOL_VERSION, 2);
+  test('the protocol version is 3', () => {
+    assert.equal(PROTOCOL_VERSION, 3);
+  });
+
+  test('search parses back trimmed, with an optional vault and fields flag', () => {
+    const search: Request = { v, op: 'search', account: 'example.1password.test', query: 'deploy', vault: 'Personal', fields: true };
+    assert.deepEqual(parseRequest(encodeLine(search).trimEnd()), search);
+    assert.deepEqual(parseRequest(JSON.stringify({ v, op: 'search', account: 'a', query: '  ab  ' })), { v, op: 'search', account: 'a', query: 'ab' });
+  });
+
+  test('query too short or too long: a search request is malformed', () => {
+    for (const query of ['', 'a', '  a  ', 'x'.repeat(201), 7]) {
+      assert.equal(parseRequest(JSON.stringify({ v, op: 'search', account: 'a', query })), null, String(query));
+    }
+    assert.notEqual(parseRequest(JSON.stringify({ v, op: 'search', account: 'a', query: 'x'.repeat(200) })), null);
+    assert.equal(parseRequest(JSON.stringify({ v, op: 'search', account: 'a', query: 'ab', fields: 'yes' })), null);
+    assert.equal(parseRequest(JSON.stringify({ v, op: 'search', account: 'a', query: 'ab', vault: 1 })), null);
+  });
+
+  test('a search answer parses back, field hits with and without a section', () => {
+    const answer: Response = {
+      ok: true,
+      op: 'search',
+      results: [
+        { vault: { id: 'v', title: 'Deploy' }, item: { id: 'i', title: 'Deploy server', category: 'Login' } },
+        { vault: { id: 'v', title: 'Deploy' }, item: { id: 'i', title: 'Deploy server', category: 'Login' }, field: { id: 'f', title: 'api token', sectionId: 'add more' } },
+        { vault: { id: 'v', title: 'Deploy' }, item: { id: 'j', title: 'Services', category: 'ApiCredentials' }, field: { id: 'f1', title: 'token', sectionId: 'sec1', section: 'Staging' } },
+      ],
+      truncated: true,
+      skipped: 2,
+    };
+    assert.deepEqual(parseResponse(encodeLine(answer).trimEnd(), 'search'), answer);
+    assert.equal(parseResponse(JSON.stringify({ ...answer, skipped: -1 }), 'search'), null);
+    assert.equal(parseResponse(JSON.stringify({ ...answer, results: [{ vault: { id: 'v' } }] }), 'search'), null);
+  });
+
+  test('a fields answer carries vaultId only when set', () => {
+    const answer: Response = { ok: true, op: 'fields', vault: 'Private', vaultId: 'v', item: { title: 'x', category: 'Login' }, fields: [] };
+    assert.deepEqual(parseResponse(encodeLine(answer).trimEnd(), 'fields'), answer);
+    const plain = parseResponse(JSON.stringify({ ...answer, vaultId: undefined }), 'fields');
+    assert.equal(plain !== null && 'vaultId' in plain, false);
   });
 
   test('issue_tickets parses back and checks count, session and agent', () => {
@@ -142,6 +181,17 @@ describe('protocol v2', () => {
     for (const count of [0, 6, 1.5, '2']) assert.equal(parseRequest(JSON.stringify({ ...issue, count })), null, String(count));
     assert.equal(parseRequest(JSON.stringify({ ...issue, session: { id: '../x' } })), null);
     assert.equal(parseRequest(JSON.stringify({ ...issue, agent: { id: '' } })), null);
+  });
+
+  test('issue_tickets takes a reason of at most 500 characters, counted as string length', () => {
+    assert.equal(MAX_REASON_LENGTH, 500);
+    const cyrillic = (n: number) => 'ж'.repeat(n);
+    // 500 Cyrillic characters are 1000 UTF-8 bytes: the limit counts characters, not bytes.
+    const fits = { ...issue, reason: cyrillic(500) };
+    assert.equal(Buffer.byteLength(fits.reason), 1000);
+    assert.deepEqual(parseRequest(encodeLine(fits).trimEnd()), fits);
+    assert.equal(parseRequest(JSON.stringify({ ...issue, reason: cyrillic(501) })), null);
+    assert.equal(parseRequest(JSON.stringify({ ...issue, reason: 'x'.repeat(501) })), null);
   });
 
   test('redeem, mask, release and end_session parse back; a bad session id is rejected', () => {

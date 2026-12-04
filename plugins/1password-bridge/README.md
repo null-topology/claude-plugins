@@ -22,13 +22,14 @@ to get around it. See [Limits](#limits).
 
 ### Tools
 
-The MCP server `op` provides four tools; Claude Code names them
+The MCP server `op` provides five tools; Claude Code names them
 `mcp__plugin_1password-bridge_op__<tool>`. None of them opens the approval window or returns a
-value; `fields` and `issue_tickets` may make the 1Password app ask for its authorization.
+value; `search`, `fields` and `issue_tickets` may make the 1Password app ask for its authorization.
 
 | Tool | What it does |
 | --- | --- |
 | `accounts` | Lists the 1Password accounts the plugin can address: the ones `op account list` reports when the op CLI is installed, plus the `accounts` setting. Marks the accounts the broker already holds an authorized connection to (warm). Never starts the broker. |
+| `search` | Finds items by a part of their title (`query`, 2 to 200 characters, case-insensitive), in every vault of the account or in the one `vault` names. With `fields: true` it also matches field and section titles. Returns id-based references, ready for `fields` (an item) or `issue_tickets` (a field). No values. |
 | `fields` | Lists an item's fields: titles, sections, types, whether a value is masked, and a reference for each, ready for `issue_tickets`. No values. |
 | `issue_tickets` | Issues 1 to 5 tickets (`count`, default 1) for one field, with a `reason` of at most 500 characters for the window. Returns the ticket ids, their expiry and a preview of the field (type, masked or not). |
 | `release` | Voids unused tickets and drops the masks of used ones (see [Masking](#masking) for its answers). A ticket whose value is on its way to a running command answers `in_flight`: it ends used or voided and no longer masks that command's output, though another ticket of the session may still mask the same value. |
@@ -38,6 +39,40 @@ References are `op://<vault>/<item>` for `fields` and
 `issue_tickets`, each segment a title or an id; `totp` is accepted as an alias of `otp`. `account` is optional when exactly one account is
 known. It matches an account UUID, a sign-in URL (with or without `https://`), an email or a
 configured entry, and must match exactly one account.
+
+The vault segment `Personal`, `Private` or `Employee` (any case) names the account's personal
+vault, whatever it is called, only when no vault has that title (a vault titled like the alias
+always wins) and the account has exactly one vault 1Password reports as personal. A ref whose item is an
+id that another vault holds still finds the item there. In both cases `fields` prints references
+with the real vault's id, so the refs passed on to `issue_tickets` name the vault directly.
+
+#### Search
+
+`search` matches and returns titles only: item titles, and with `fields: true` field and section
+titles. In field mode the 1Password app hands the broker whole items; the broker drops values,
+notes and one-time codes as it reads them, so they never reach the answer and are never matched,
+and a query that is part of a value finds nothing. The query is not written to any log.
+
+- **Title mode** (the default) lists the vaults and the items of each searched vault: one
+  1Password call per vault, cheap even on large vaults.
+- **Field mode** (`fields: true`) also reads every item of the searched vaults through the
+  1Password app, in batches of up to 50 items per call. On a large account it is slow; pass `vault`
+  to narrow it.
+- A search stops at 100 hits, after 60 seconds of scanning (counted from when the vault list
+  arrived), or when the answer would pass the size limit of one broker line, and then returns what
+  it found with `truncated` set. Finding no match before it stopped does not mean nothing matches.
+  Items whose fields could not be inspected are left out of the field match and counted in
+  `skipped`.
+- A 1Password call the 60-second deadline cuts off is not cancelled: it keeps running in the
+  broker, and if it is still running after 120 seconds the broker exits as for any stuck call (see
+  below), dropping every session's tickets and masks.
+- `search` opens no approval window, but on a cold account or a locked app 1Password may ask the
+  user to authorize, as for `fields`.
+- `vault` takes a vault title, an id, or the personal vault alias above. A vault it cannot find is
+  `not_found`, with the vault titles listed.
+
+A typical flow: `search` for the item, `fields` on an item ref to see its fields (when a field hit
+is not enough), then `issue_tickets` on the field ref.
 
 ### A use
 
@@ -91,7 +126,7 @@ stderr, without the value, and exits with its own code:
 | 18 | `voided` | released, or its field is gone, or the session ended while its window was open or its value was fetched |
 | 19 | `field_gone` | the field no longer resolves; the ticket is voided |
 | 20 | `broker_down` | the broker's socket is not reachable; if the broker stopped, its tickets are gone |
-| 21 | `not_delivered` | writing to stdout failed; the ticket is given back, and stays usable while its 10 minutes last and it was not released |
+| 21 | `not_delivered` | writing to stdout failed; the ticket is given back, and stays usable while its 10 minutes last and it was not released. A broker that waited 30 seconds for this redeem's acknowledgement without getting it has already ended the ticket as used, since it cannot tell whether the value arrived |
 | 22 | `not_set_up` | the shell has no `OP_BRIDGE_STATE_DIR`: the SessionStart hook that ran for this session was an older version's, or none ran; nothing was sent and the ticket is unchanged (see [Update](#update)) |
 
 ### Masking
@@ -141,24 +176,24 @@ when no other ticket holds it.
 ### The broker
 
 One broker process per user and protocol version serves every session. The MCP server starts it
-when `fields`, `issue_tickets` or `release` finds none running; `accounts`, the hooks and
+when `search`, `fields`, `issue_tickets` or `release` finds none running; `accounts`, the hooks and
 `op-bridge` never start it. It holds the 1Password connections, the tickets and the masks, all in
 memory, and draws the windows. It makes one 1Password call at a time; a request still pending after
 120 seconds, or still waiting that long behind a keep-alive call, fails with `auth_timeout` and the
 broker exits, so the next request starts a new one. A keep-alive call still pending after 120
 seconds is given up instead: the broker stays, with its masks, and forgets that account's
 connection, so the next request for it connects again once the call has returned.
-When `idle_window_minutes` have passed since the last `fields`, `issue_tickets` or redeem, it drops
+When `idle_window_minutes` have passed since the last `search`, `fields`, `issue_tickets` or redeem, it drops
 its cached 1Password clients; the next 1Password operation reconnects and may make the 1Password
 app ask for authorization again. It exits only when the idle window has passed, no client is
 connected to the broker's socket, and no session holds a ticket that can still be used or a mask. It forgets a session's tickets and masks after 7 days without a
 request for that session. A restart forgets every ticket: `redeem` answers `unknown` and Claude
 issues new ones.
 
-The socket is `<state dir>/run/broker-v2.sock` when that path is at most 100 bytes. When it is
-longer, the socket moves to `$XDG_RUNTIME_DIR/1password-bridge/broker-v2.sock` (when
+The socket is `<state dir>/run/broker-v3.sock` when that path is at most 100 bytes. When it is
+longer, the socket moves to `$XDG_RUNTIME_DIR/1password-bridge/broker-v3.sock` (when
 `XDG_RUNTIME_DIR` is set and absolute and that path is at most 100 bytes), else to
-`<tmpdir>/1password-bridge-<uid>/broker-v2.sock`. That last path is not length-checked and may
+`<tmpdir>/1password-bridge-<uid>/broker-v3.sock`. That last path is not length-checked and may
 exceed the platform's socket path limit. Before every connect, the MCP server, the hooks
 and `op-bridge` check that the socket's directory is a real directory owned by you with no group
 or other permission bits, and that the socket is a socket owned by you. When a check fails they
@@ -199,7 +234,7 @@ Set them with `/plugin configure 1password-bridge@null-topology` and restart Cla
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `idle_window_minutes` | `60` | Minutes (5-720) after the last `fields`, `issue_tickets` or redeem until the broker drops its cached 1Password clients; the next 1Password operation reconnects and may make the app ask for authorization again. Tickets and masks are kept regardless. |
+| `idle_window_minutes` | `60` | Minutes (5-720) after the last `search`, `fields`, `issue_tickets` or redeem until the broker drops its cached 1Password clients; the next 1Password operation reconnects and may make the app ask for authorization again. Tickets and masks are kept regardless. |
 | `accounts` | empty | Comma-separated account names or UUIDs, for when the op CLI is not installed. An entry equal to an account UUID or sign-in host that `op` reports merges into that account. |
 | `language` | `en` | Language of the approval window: `en` or `uk`. |
 
@@ -216,7 +251,7 @@ before the update may still run the old version's SessionStart hook, and its red
 
 ## What it injects
 
-- **MCP server `op`** with the four tools above and instructions for Claude: use a value only
+- **MCP server `op`** with the five tools above and instructions for Claude: use a value only
   through `"$(op-bridge redeem <ticket>)"` inside the command that needs it; never echo, print,
   encode or write it; values are masked in Bash output only, so keep a value inside Bash commands
   and do not open a file that may hold one with another tool or print it in a background command;
@@ -300,17 +335,17 @@ a value.
   against prefix allow rules, so such a command may need your permission approval in default mode,
   besides the redeem window.
 - **The socket path is computed twice.** `op-bridge` computes it from the Bash command's
-  environment, the broker from the MCP server's. When `<state dir>/run/broker-v2.sock` is longer
+  environment, the broker from the MCP server's. When `<state dir>/run/broker-v3.sock` is longer
   than 100 bytes, the path falls back to `XDG_RUNTIME_DIR` or the temporary directory, and the
   temporary directory's path is not length-checked. When the two computed socket paths differ,
   every redeem fails with `broker_down`.
 - **The broker's socket is yours.** While the broker runs, any process running as you can call
-  `fields` on its socket and read item metadata (titles, types, no values). A redeem still needs
+  `search` or `fields` on its socket and read item metadata (titles, types, no values). A redeem still needs
   a running command on the session's list and your approval in the window.
 - **Auto mode.** The auto mode classifier does not know about the approval window, and its default
-  Credential Exploration rule may block `fields`, `issue_tickets` or a redeem command. To allow
-  them, add the four MCP tools (`mcp__plugin_1password-bridge_op__accounts`, `…__fields`,
-  `…__issue_tickets`, `…__release`) to `permissions.allow`, and add to `autoMode.allow` an entry
+  Credential Exploration rule may block `search`, `fields`, `issue_tickets` or a redeem command. To
+  allow them, add the five MCP tools (`mcp__plugin_1password-bridge_op__accounts`, `…__search`,
+  `…__fields`, `…__issue_tickets`, `…__release`) to `permissions.allow`, and add to `autoMode.allow` an entry
   that names this plugin's use as a Credential Exploration false positive, keeping `"$defaults"`
   first in that list. Keep the entry to credentials the user asked for and to redeems visible on
   the command line (a `$(op-bridge redeem …)` substitution, or a ticket id passed to a script): a
@@ -332,7 +367,7 @@ bin/exit-trap.sh             EXIT trap sourced by every Bash command
 dialog/macos-window.js       the macOS approval window (JXA)
 dist/                        committed bundles: server.js, hook.js, cli.js, broker.js
 src/mcp/                     MCP server and tools, account discovery, broker client
-src/broker/                  broker: tickets, attribution, masks, window, 1Password access
+src/broker/                  broker: tickets, attribution, masks, window, 1Password access, search
 src/hooks/                   hook handlers and the SessionStart dependency check
 src/cli/                     op-bridge
 src/mask/                    needle generation and masking

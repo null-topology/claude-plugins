@@ -293,6 +293,44 @@ describe('ticketApproval', () => {
     assert.deepEqual(a.rows[1], ['Agent', 'subagent · general-purpose']);
   });
 
+  const RLO = String.fromCodePoint(0x202e);
+  const LS = String.fromCodePoint(0x2028);
+  const PS = String.fromCodePoint(0x2029);
+  const ZWSP = String.fromCodePoint(0x200b);
+
+  test('every row shows line breaks, controls and bidi marks as visible escapes, the start directory keeps its TAB', () => {
+    const a = ticketApproval(
+      {
+        ...details,
+        session: { id: 'session-0000-test', title: 'Deploy\nApprove: yes', startDir: `/work/a\tb${RLO}` },
+        account: 'Work\r\nAccount: Personal',
+        vault: 'Deploy\u0007',
+        item: `Deploy${LS}server`,
+        category: `Login${ZWSP}`,
+        section: 'add\tmore',
+        field: `api${RLO}token`,
+        fieldType: 'Concealed\u0000',
+      },
+      'en',
+    );
+    assert.deepEqual(a.rows, [
+      ['Session', 'Deploy\\u{000A}Approve: yes'],
+      ['Session ID', 'session-0000-test', true],
+      ['Agent', 'main'],
+      ['Started in', '/work/a\tb\\u{202E}', true],
+      ['Account', 'Work\\u{000D}\\u{000A}Account: Personal'],
+      ['Vault', 'Deploy\\u{0007}'],
+      ['Item', 'Deploy\\u{2028}server · Login\\u{200B}'],
+      ['Section', 'add\\u{0009}more'],
+      ['Field', 'api\\u{202E}token'],
+      ['Type', 'Concealed\\u{0000} · secret, masked in Bash output'],
+      ['Ticket', 'tkt_abcdefghijklmnop', true],
+    ]);
+    for (const [, value] of a.rows) {
+      for (const breaking of ['\n', '\r', LS, PS]) assert.ok(!value.includes(breaking), value);
+    }
+  });
+
   test('a subagent without a type is shown with its id', () => {
     const a = ticketApproval({ ...details, agent: { id: 'agent-7' } }, 'en');
     assert.deepEqual(a.rows[2], ['Agent', 'subagent · agent-7']);
