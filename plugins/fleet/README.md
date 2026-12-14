@@ -17,7 +17,9 @@ policy written in one place.
   benchmark snapshot per measured effort (`null` where a figure is not published,
   `"provisional": true` on a model whose figures the source marks as preliminary, for example a
   re-run pending or a cost that does not yet include a pricing tier; the reason is in the
-  benchmark run's evidence ledger). It feeds the agent descriptions and the benchmark reference.
+  benchmark run's evidence ledger), and, on a model whose vendor states a subscription plan
+  allowance that differs from its API price, a `plan` object (`usage_multiple`, `statement`,
+  `plans`, `source`). It feeds the agent descriptions and the benchmark reference.
   It does not decide which models the fleet has or which efforts they take; the rules file does
   (see [The fleet](#the-fleet)). A model it describes that the rules do not mention gets no
   agent. Its format is the one the benchmark tooling writes.
@@ -32,7 +34,9 @@ policy written in one place.
   every agent and the reference into a staging directory before it touches anything. A models
   file that is not one JSON object with a snapshot and a non-empty `models` array, a figure
   (`index`, `usd`, `tps`) that is not a number or null, a `usd` of zero, a `provisional` or
-  `usd_estimated` that is not a boolean, an unknown effort rung, an empty name, a name or
+  `usd_estimated` that is not a boolean, a `plan` whose `usage_multiple` is not a positive number,
+  whose `statement` or `plans` is empty or whose `source` is not one `https://` address, an
+  unknown effort rung, an empty name, a name or
   snapshot string holding a control character or line break, or a model id that does not start
   with a letter or that YAML would read as a boolean (`yes`, `off`, `null`, ...) changes nothing
   (exit 3). A `default` rung beside named ones in `models.json` is one more measured point, not

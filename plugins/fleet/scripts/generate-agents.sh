@@ -93,7 +93,9 @@ fleet_unreadable() { [ -f "$out/unreadable" ] || printf '%s\n' "$1" > "$out/unre
 # snapshot (benchmark and date strings) and a non-empty models array; each model with an id
 # usable as a file name, a non-empty string name and an efforts object keyed by known rungs; per
 # rung, index, usd and tps each a number or null, usd above zero (the reference divides by it),
-# and usd_estimated a boolean when present; provisional a boolean when present. This is the
+# and usd_estimated a boolean when present; provisional a boolean when present; plan, when
+# present, an object with a positive usage_multiple, a non-empty statement and plans, and an
+# https source (a vendor's subscription allowance that differs from the API price). This is the
 # format the benchmark data is written in; the rungs here are what was measured, not what the
 # fleet offers (the rules decide that, and only there does "default" beside named levels mean a
 # configuration error: here it is one more measured point). Invalid model input leaves agents/
@@ -116,6 +118,10 @@ models_valid() {
           and (test("^(y|yes|n|no|true|false|on|off|null)$"; "i") | not))
         and (.name | text and length > 0)
         and boolean_if_present("provisional")
+        and ((has("plan") | not) or (.plan | type == "object"
+          and (.usage_multiple | type == "number" and . > 0)
+          and (.statement | text and length > 0) and (.plans | text and length > 0)
+          and (.source | text and test("^https://[^ ]+$"))))
         and (.efforts | type == "object"
           and all(to_entries[];
           (.key | IN("low", "medium", "high", "xhigh", "max", "default"))
@@ -293,8 +299,9 @@ snapshot=$(jq -r '.snapshot.benchmark + ", " + .snapshot.date' "$staged")
 shown_defs='def ladder: ["low", "medium", "high", "xhigh", "max"];
 def shown: $fleet | map({key: .id, value: (if .levels == [] then ladder else .levels end)}) | from_entries;'
 
-# One "M" line per fleet model, in the rules' order, followed by one "F" line per effort its
-# description shows that models.json has figures for. The data is the last models.json entry with
+# One "M" line per fleet model, in the rules' order, followed by a "P" line when models.json gives
+# it a plan allowance and one "F" line per effort its description shows that models.json has
+# figures for. The data is the last models.json entry with
 # that id; a model with none is described by its id, with no figures. A figure the benchmark has
 # not published is null in models.json and "none" here. A model marked provisional has figures its
 # source marks as preliminary (a re-run pending, a cost that does not yet include a pricing tier);
@@ -309,6 +316,7 @@ jq -r --argjson fleet "$fleet" "$shown_defs"'
   | (if $levels == ["default"] then "default" elif $levels == [] then "open" else "named" end) as $kind
   | (["M", $id, ($entry.name // $id), $kind, ($shown[$id] | join(" ")), ($entry.provisional // false)]
      | map(tostring) | join("\t")),
+    ($entry.plan // empty | ["P", .usage_multiple, .statement, .plans, .source] | map(tostring) | join("\t")),
     ($entry.efforts // {} | to_entries[] | select(.key as $k | $shown[$id] | any(.[]; . == $k))
      | ["F", .key, (.value.index // "none"), (.value.usd // "none"), (.value.tps // "none"), (.value.usd_estimated // false)]
      | map(tostring) | join("\t"))' \
@@ -321,13 +329,16 @@ flush() {
   basis=$snapshot
   [ "$entry_provisional" = true ] && basis="$snapshot, provisional"
   benchmark=
+  # The plan sentence qualifies the $ figures, so it is shown only beside them.
+  plan=
+  [ -z "$entry_figures" ] || plan=$entry_plan
   if [ "$entry_kind" = default ]; then
-    [ -z "$entry_figures" ] || benchmark=" Benchmark $basis; $entry_figures."
+    [ -z "$entry_figures" ] || benchmark=" Benchmark $basis; $entry_figures.$plan"
     description="Executor subagent on $entry_name. Reasoning effort is not adjustable on this model: the caller passes no effort on the Agent call.$benchmark Follows the prompt literally; does not invent scope."
   else
     # "low, medium or high": the levels the call may name.
     levels=$(printf '%s\n' $entry_levels | awk '{ v[NR] = $0 } END { for (i = 1; i <= NR; i++) printf "%s%s", (i == 1 ? "" : i == NR ? " or " : ", "), v[i] }')
-    [ -z "$entry_figures" ] || benchmark=" Benchmark $basis, by effort (Index, \$ per task, output tokens/s): $entry_figures."
+    [ -z "$entry_figures" ] || benchmark=" Benchmark $basis, by effort (Index, \$ per task, output tokens/s): $entry_figures.$plan"
     description="Executor subagent on $entry_name. The caller passes a named effort on every Agent call: $levels, chosen with fleet:selecting-subagent-model; never lower or higher.$benchmark Follows the prompt literally; does not invent scope."
   fi
   render "$entry_id" "$description" "$entry_id" > "$out/agents/$entry_id.md"
@@ -337,7 +348,13 @@ entry_id=
 while IFS="$(printf '\t')" read -r tag f1 f2 f3 f4 f5; do
   if [ "$tag" = M ]; then
     flush
-    entry_id=$f1 entry_name=$f2 entry_kind=$f3 entry_levels=$f4 entry_provisional=$f5 entry_figures=
+    entry_id=$f1 entry_name=$f2 entry_kind=$f3 entry_levels=$f4 entry_provisional=$f5 entry_figures= entry_plan=
+    continue
+  fi
+  # A vendor's subscription allowance that differs from the API price: the $ figures stay API
+  # prices, and the sentence says what a task costs in plan usage.
+  if [ "$tag" = P ]; then
+    entry_plan=" Plan usage: on $f3 the vendor gives it $f2, so a task there costs about 1/$f1 of the \$ per task shown ($f4)."
     continue
   fi
   effort=$f1 index=$f2 usd=$f3 tps=$f4 estimated=$f5
@@ -453,7 +470,18 @@ if [ -z "$filter" ]; then
     (.models[] | select($shown[.id] != null)
       | "\(.name)\(if .provisional then " (provisional)" else "" end)" as $n | .id as $id | .efforts | to_entries[]
       | select(.key as $k | $shown[$id] | any(.[]; . == $k))
-      | "| \($n) | `fleet:\($id)` | \(if .key == "default" then "n/a" else .key end) | \(.value.index // "not published") | \(if .value.usd then "\(.value.usd)\(if .value.usd_estimated then " est." else "" end)" else "not published" end) | \(if .value.index and .value.usd then (.value.index / .value.usd * 10 | round) / 10 else "n/a" end) | \(.value.tps // "not published") |")
+      | "| \($n) | `fleet:\($id)` | \(if .key == "default" then "n/a" else .key end) | \(.value.index // "not published") | \(if .value.usd then "\(.value.usd)\(if .value.usd_estimated then " est." else "" end)" else "not published" end) | \(if .value.index and .value.usd then (.value.index / .value.usd * 10 | round) / 10 else "n/a" end) | \(.value.tps // "not published") |"),
+    ([.models[] | select($shown[.id] != null and .plan != null)]
+      | if length == 0 then empty else
+          "",
+          "## Plan usage",
+          "",
+          "The $ per task above, Index per $ and the escalation ladder below are API prices. On a",
+          "subscription a task draws on the plan'\''s included usage instead; where a vendor states an",
+          "allowance that differs from the API price, it is listed here:",
+          "",
+          (.[] | "- \(.name): on \(.plan.plans) the vendor gives it \(.plan.statement), so a task there costs about 1/\(.plan.usage_multiple) of its $ per task. Source: \(.plan.source)")
+        end)
 ' "$staged" > "$staged_reference"; then
     echo "generate-agents.sh: rendering the benchmark table failed; agents/ and the reference left as they are" >&2
     exit 1

@@ -135,6 +135,13 @@ MISSHAPEN_MODELS = (
     ("a zero usd", lambda m: m["models"][0]["efforts"]["high"].update(usd=0)),
     ("usd_estimated not a boolean", lambda m: m["models"][0]["efforts"]["low"].update(usd_estimated="yes")),
     ("provisional not a boolean", lambda m: m["models"][1].update(provisional="true")),
+    ("a plan that is not an object", lambda m: m["models"][0].update(plan="3x")),
+    ("a plan usage_multiple given as a string", lambda m: m["models"][0].update(plan=plan(usage_multiple="3"))),
+    ("a zero plan usage_multiple", lambda m: m["models"][0].update(plan=plan(usage_multiple=0))),
+    ("a plan without a statement", lambda m: m["models"][0].update(plan=plan(statement=""))),
+    ("a plan without plans", lambda m: m["models"][0].update(plan={k: v for k, v in plan().items() if k != "plans"})),
+    ("a plan statement with a tab", lambda m: m["models"][0].update(plan=plan(statement="3x\tusage"))),
+    ("a plan source that is not https", lambda m: m["models"][0].update(plan=plan(source="http://example.invalid"))),
     ("an effort that is not an object", lambda m: m["models"][2]["efforts"].update(default=5)),
     ("an unknown effort rung", lambda m: m["models"][3]["efforts"].update(ultra=figures(4))),
     ("a model id that is a path", lambda m: m["models"][3].update(id="../m-d")),
@@ -151,6 +158,12 @@ MISSHAPEN_MODELS = (
     ("a model id YAML reads as a boolean", lambda m: m["models"][3].update(id="yes")),
     ("a model id YAML reads as a number", lambda m: m["models"][3].update(id="10")),
 )
+
+
+def plan(**change):
+    """A valid plan allowance, with the given fields replaced."""
+    return {"usage_multiple": 3, "statement": "3x the usage of model a", "plans": "Plan One and Plan Two",
+            "source": "https://example.invalid/plan", **change}
 
 
 def call_effort(rung):
@@ -565,10 +578,15 @@ def main():
         awkward_names = ["Claude Fable: 5.1", "Model # one", "*star", "&anchor", "it's \"quoted\"",
                          "back\\slash \\n", "- dash", "? key", "{{DESCRIPTION}} and {{MODEL}}"]
         # Each name is used twice: on a model with named efforts (w-) and on one without (v-).
+        # Every other name also carries a plan allowance whose text is YAML-significant too.
+        awkward_plan = plan(statement="3x: \"more\" #usage", plans="{Plan} & *One*")
         awkward = {"snapshot": {"benchmark": "Index: v1 #2 \"q\" \\", "date": "2026-01-01"},
-                   "models": [{"id": f"{kind}-{i}", "name": name, "efforts": {rungs: figures(10)}}
+                   "models": [{"id": f"{kind}-{i}", "name": name, "efforts": {rungs: figures(10)},
+                               **({"plan": awkward_plan} if i % 2 == 0 else {})}
                               for i, name in enumerate(awkward_names)
                               for kind, rungs in (("w", "low"), ("v", "default"))]}
+        plan_sentence = (f' Plan usage: on {awkward_plan["plans"]} the vendor gives it {awkward_plan["statement"]}, '
+                         f'so a task there costs about 1/3 of the $ per task shown ({awkward_plan["source"]}).')
         awkward_root = make_root(base, "awkward", SYNTHETIC_MODELS)
         (awkward_root / "models.json").write_text(json.dumps(awkward))
         (awkward_root / "fleet.default.json").write_text(json.dumps({"main": {"fleet": {
@@ -578,15 +596,17 @@ def main():
         mismatched = []
         for model in awkward["models"] if code == 0 else []:
             agent = model["id"]
+            sentence = plan_sentence if "plan" in model else ""
             if "default" in model["efforts"]:
                 expected = (f'Executor subagent on {model["name"]}. Reasoning effort is not adjustable on this '
                             f'model: the caller passes no effort on the Agent call. Benchmark {bench}; Index 10, '
-                            "$1.00 per task, 50 output tokens/s. Follows the prompt literally; does not invent scope.")
+                            f"$1.00 per task, 50 output tokens/s.{sentence} Follows the prompt literally; does not "
+                            "invent scope.")
             else:
                 expected = (f'Executor subagent on {model["name"]}. The caller passes a named effort on every '
                             "Agent call: low, chosen with fleet:selecting-subagent-model; never lower or higher. "
-                            f"Benchmark {bench}, by effort (Index, $ per task, output tokens/s): low 10, $1.00, 50. "
-                            "Follows the prompt literally; does not invent scope.")
+                            f"Benchmark {bench}, by effort (Index, $ per task, output tokens/s): low 10, $1.00, 50."
+                            f"{sentence} Follows the prompt literally; does not invent scope.")
             try:
                 parsed = frontmatter_of(awkward_root / "agents" / f"{agent}.md")
             except Exception as error:  # a parse error is the failure this check looks for
@@ -597,6 +617,16 @@ def main():
                 mismatched.append((agent, parsed))
         check("generator/descriptions holding YAML-significant text parse as YAML and read back as written",
               code == 0 and not mismatched, (code, err, mismatched[:3]))
+        # The reference lists each model with a plan allowance once, under its own section, and no other.
+        awkward_reference = awkward_root / "skills/selecting-subagent-model/references/benchmark.md"
+        listed = [line for line in (awkward_reference.read_text().splitlines() if code == 0 else [])
+                  if line.startswith("- ") and "the vendor gives it" in line]
+        wanted = [f'- {m["name"]}: on {awkward_plan["plans"]} the vendor gives it {awkward_plan["statement"]}, so a '
+                  f'task there costs about 1/3 of its $ per task. Source: {awkward_plan["source"]}'
+                  for m in awkward["models"] if "plan" in m]
+        check("generator/the reference lists every plan allowance under Plan usage, and only those",
+              code == 0 and "## Plan usage" in awkward_reference.read_text() and listed == wanted,
+              (code, listed[:2], wanted[:2]))
         shipped = sorted((source / "agents").glob("*.md"))
         unquoted = [p.name for p in shipped if not p.read_text().split("\n")[2].startswith('description: "')]
         unparsed = []
@@ -1220,7 +1250,7 @@ def main():
         gone = sorted(set(fleet_of(shipped_rules_doc)) - kept(root))
         check("guard/the narrow sync removed the unreachable files",
               gone == ["claude-fable-5-2", "claude-haiku-5-5", "gpt-6.1-terra", "gpt-6.2-astra",
-                       "gpt-6.2-sol"], gone)
+                       "gpt-6.2-sol", "gpt-6.3-astra"], gone)
         # A definition a session loaded before a later sync removed it: claude-opus-5-5 has a row in the
         # narrow rules, so its calls are checked against that row with the file gone.
         (root / "agents" / "claude-opus-5-5.md").unlink()

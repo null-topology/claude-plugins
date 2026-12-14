@@ -13,8 +13,8 @@ user wants their fleet used differs between users and is kept as their overrides
 The fleet is the set of models the fleet rules file in force mentions (the user's `fleet.json`),
 and each model's levels are the efforts that file lists for it; `models.json` only supplies the
 benchmark figures. The shipped rules mention: Anthropic — Claude Fable 5.2, Claude Fable 5.1,
-Claude Opus 5.5, Claude Sonnet 5.5, Claude Haiku 5.5; OpenAI — GPT-6.2 Astra, GPT-6 Astra,
-GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Luna. A user's rules may name fewer or other
+Claude Opus 5.5, Claude Sonnet 5.5, Claude Haiku 5.5; OpenAI — GPT-6.3 Astra, GPT-6.2 Astra,
+GPT-6 Astra, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Luna. A user's rules may name fewer or other
 models. Each
 model is one agent type, `fleet:<model id>` (`fleet:claude-opus-5-5`, `fleet:gpt-6.2-sol`, ...);
 the effort is a parameter of each call, not part of the type. Use the
@@ -115,14 +115,26 @@ vulnerability research and exploit-related work:
 
 ## Subscription boundary
 
-Execution uses a subscription whose plan and effective economics are not visible from inside the
-session. Do not infer the plan, the remaining allowance, the marginal price of a call or monetary
-savings from model names, tokens or API prices.
+Execution usually uses a subscription whose plan and effective economics are not visible from
+inside the session. Do not infer the plan, the remaining allowance or the marginal price of a call
+from model names, tokens or API prices.
 
-The benchmark's cost per task is a comparative signal from API prices. It is not the cost of a
-sub-agent invocation, a budget, or a conversion into subscription usage. Do not compute dollar
-objectives or claim that a cheaper point saves allowance. What the user's subscription sustains is
-theirs to say, as an override.
+The cost per task in `references/benchmark.md` and in the agent descriptions is a comparative
+signal from API prices. On a subscription a task draws on the plan's included usage instead, and a
+vendor sometimes states an allowance for a model that differs from its API price. Such a statement
+is the only published bridge between the two:
+
+- The routing tables already rank on it: their cost basis divides a model's API cost by the usage
+  multiple its vendor states for the plans named there ("Cost basis" under How to read in
+  `references/task-routing.md`), and a note gives the chain at API prices wherever it differs.
+- `references/benchmark.md` lists each such allowance under "Plan usage", with its plans and source,
+  and the model's agent description repeats it beside its figures.
+- When you compare models by cost outside the table, apply the stated allowance to the model it
+  names, on the plans it names; every other model's only published comparison is its API cost.
+
+A vendor multiple estimates relative usage; it is not a meter. Do not compute dollar objectives or
+claim that a cheaper point saves a given share of the allowance. What the user's subscription
+sustains is theirs to say, as an override.
 
 ## Reading the figures
 
@@ -165,12 +177,13 @@ theirs to say, as an override.
 | Summarise how a module handles retries, both vendors available | Codebase Q&A, Normal: `gpt-6.1-sol`; Simple for a narrow lookup: `gpt-6.2-sol` |
 | The same with OpenAI unavailable | The Anthropic only table, Codebase Q&A, Normal: `claude-fable-5-2` |
 | A security review of a diff on an account without Anthropic's security access | The Security row of the Anthropic + OpenAI table: `gpt-6.2-astra`; for a narrow, easily checked pass, Luna at xhigh or above (starred cell) |
-| Fable's quota is spent, Implementation Hard | The next family in the chain: `gpt-6.2-sol` with both vendors, `claude-opus-5-5` with Anthropic only, at an effort set by the task |
+| Fable's quota is spent, Implementation Hard | The next family in the chain: `gpt-6.3-astra` with both vendors, `claude-opus-5-5` with Anthropic only, at an effort set by the task |
+| Two candidates compared by cost on a ChatGPT Plus plan, one with a "Plan usage" entry in `benchmark.md` that names Plus | Divide that model's API cost per task by its stated multiple before comparing; the other keeps its API cost |
 | The chain says Astra; the user said earlier "no Astra for reviews" | The override wins: take the next family in the chain and mention the conflict |
 | Writing tests | Not in the table: the General row, compared by pair in `benchmark.md` |
 | A cell rests on one source (see the evidence table) | Take it as a starting point, compare pairs in `benchmark.md`, say the evidence is thin |
 | A result failed because an input file was absent | Obtain the input; do not raise the effort to guess its contents |
-| A cache-heavy invocation | Do not compute subscription charges from API cache prices |
+| A cache-heavy invocation | Do not compute subscription charges from API cache prices; only a vendor's stated plan allowance adjusts a comparison |
 | Faster token output but no end-to-end timing | Treat the completion-time advantage as unknown |
 
 ## Compact selection instructions

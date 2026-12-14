@@ -1,6 +1,6 @@
 ---
 name: claude-fable-5-1
-description: "Executor subagent on Claude Fable 5.1. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.0.1, 2026-11-22, by effort (Index, $ per task, output tokens/s): low 39, $4.47, 86; medium 43, $5.56, 86; high 47, $7.54, 87; xhigh 50, $10.85, 89; max 49, $12.99, 90. Follows the prompt literally; does not invent scope."
+description: "Executor subagent on Claude Fable 5.1. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.0.2, 2026-12-14, by effort (Index, $ per task, output tokens/s): low 39, $4.47, 87; medium 43, $5.56, 86; high 47, $7.54, 86; xhigh 50, $10.85, 87; max 49, $12.99, 85. Follows the prompt literally; does not invent scope."
 model: claude-fable-5-1
 ---
 
