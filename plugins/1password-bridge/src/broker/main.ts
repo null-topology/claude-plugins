@@ -7,6 +7,7 @@
 
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { sharedDir } from '../coexist/paths.ts';
 import { resolveStateDir, socketPath } from '../paths.ts';
 import { platformDialog, runCommand } from './dialog.ts';
 import { connectDesktop } from './onepassword.ts';
@@ -31,6 +32,7 @@ const pluginRoot = fileURLToPath(new URL('..', import.meta.url));
 startBroker({
   socketPath: socketPath(stateDir, process.getuid?.() ?? 0, tmpdir(), env['XDG_RUNTIME_DIR']),
   stateDir,
+  sharedDir: sharedDir(env),
   connect: loggedConnect((account) => connectDesktop(account), log),
   dialog: platformDialog(runCommand, process.platform, pluginRoot),
   lang: env['OP_BRIDGE_LANGUAGE'],

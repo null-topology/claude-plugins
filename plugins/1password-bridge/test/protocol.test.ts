@@ -119,7 +119,7 @@ describe('readLine', () => {
   });
 });
 
-describe('protocol v3', () => {
+describe('protocol v4', () => {
   const v = PROTOCOL_VERSION;
   const issue: Request = {
     v,
@@ -133,8 +133,8 @@ describe('protocol v3', () => {
     agent: { id: 'agent-1', type: 'general-purpose' },
   };
 
-  test('the protocol version is 3', () => {
-    assert.equal(PROTOCOL_VERSION, 3);
+  test('the protocol version is 4', () => {
+    assert.equal(PROTOCOL_VERSION, 4);
   });
 
   test('search parses back trimmed, with an optional vault and fields flag', () => {

@@ -283,9 +283,9 @@ describe('fields', () => {
     const lines = result.text.split('\n');
     assert.ok(lines[0]?.includes('"Item" (Login) in vault "Vault"'), lines[0]);
     assert.ok(lines[0]?.endsWith('pass a ref below to issue_tickets.'), lines[0]);
-    assert.ok(lines.includes('- username: Text, not masked; ref op://Vault/Item/username'), result.text);
-    assert.ok(lines.includes('- API / token: Concealed, masked; ref op://Vault/Item/s1/f1'), result.text);
-    assert.ok(lines.includes('- notes: Notes, masked; ref op://Vault/Item/notes'), result.text);
+    assert.ok(lines.includes('- "username": Text, not masked; ref op://Vault/Item/username'), result.text);
+    assert.ok(lines.includes('- "API" / "token": Concealed, masked; ref op://Vault/Item/s1/f1'), result.text);
+    assert.ok(lines.includes('- "notes": Notes, masked; ref op://Vault/Item/notes'), result.text);
     assert.ok(!result.text.includes('$'), result.text);
   });
 
@@ -300,8 +300,8 @@ describe('fields', () => {
     assert.equal(result.isError, false, result.text);
     const lines = result.text.split('\n');
     assert.ok(lines[0]?.includes('in vault "My Vault"'), lines[0]);
-    assert.ok(lines.includes('- username: Text, not masked; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/Item/username'), result.text);
-    assert.ok(lines.includes('- API / token: Concealed, masked; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/Item/s1/f1'), result.text);
+    assert.ok(lines.includes('- "username": Text, not masked; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/Item/username'), result.text);
+    assert.ok(lines.includes('- "API" / "token": Concealed, masked; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/Item/s1/f1'), result.text);
     assert.ok(!result.text.includes('op://Personal'), result.text);
   });
 });
@@ -428,15 +428,15 @@ describe('accounts', () => {
     assert.equal(result.isError, false, result.text);
     assert.deepEqual(requests, [{ v: PROTOCOL_VERSION, op: 'status' }]);
     const lines = result.text.split('\n');
-    assert.ok(lines.includes(`- ${LABEL}: account ${UUID}, from op, also configured as my.1password.test; warm`), result.text);
-    assert.ok(lines.includes('- My Team: account My Team, configured'), result.text);
+    assert.ok(lines.includes(`- "${LABEL}": account ${UUID}, from op, also configured as "my.1password.test"; warm`), result.text);
+    assert.ok(lines.includes('- "My Team": account My Team, configured'), result.text);
     assert.ok(result.text.includes('Broker: running; 1Password access idles out around 2026-10-28T13:30:00.000Z.'), result.text);
   });
 
   test('falls back to the configured list when op is missing, and does not start the broker', async () => {
     const result = await tools({ listOpAccounts: async () => ({ ok: false, reason: 'missing' }), accountsSetting: 'My Team' }).call('accounts', {});
     assert.equal(result.isError, false, result.text);
-    assert.ok(result.text.includes('- My Team: account My Team, configured'), result.text);
+    assert.ok(result.text.includes('- "My Team": account My Team, configured'), result.text);
     assert.ok(result.text.includes('The op CLI is not installed'), result.text);
     assert.ok(result.text.includes('Broker: not running'), result.text);
     assert.equal(spawns, 0);
@@ -515,15 +515,13 @@ describe('MCP server', () => {
     ]) {
       assert.ok(INSTRUCTIONS.includes(phrase), `the instructions mention ${phrase}`);
     }
-    // The EXIT trap is set only while the session's masked marker holds a ticket (Task 15), and a command
-    // can bypass it with its own EXIT trap, exec or a signal that kills its shell, so the line promises it for most commands only.
+    // The [exit N] line is promised for most commands only; no exception to the exit trap is spelled out.
     assert.ok(INSTRUCTIONS.includes('While a masked value exists in this session, a failed shell command normally ends with a line [exit N]'));
-    assert.ok(
-      INSTRUCTIONS.includes(
-        'A command that sets its own EXIT trap, uses exec, or whose shell is killed by a signal fails as usual, and its output is not masked.',
-      ),
-    );
+    assert.ok(!INSTRUCTIONS.includes('fails as usual'), 'no exception to the exit trap is spelled out');
     assert.ok(INSTRUCTIONS.includes('- Do not set an EXIT trap (trap … EXIT) and do not use exec in a command that redeems a ticket.'));
+    // A delivered value is written nowhere; the broker holds it in memory only to mask it.
+    assert.ok(!INSTRUCTIONS.includes('stores it nowhere'), 'the broker holds a masked value in memory');
+    assert.match(INSTRUCTIONS, /writes it nowhere \(no file, no log\); the broker keeps it in memory only while a mask holds it, to mask it\./);
     // Only Bash output is masked: the instructions keep a value inside Bash and out of every other tool.
     assert.ok(INSTRUCTIONS.includes('- Secret values show as <masked ticket=tkt_…> in Bash output.'));
     assert.ok(
@@ -554,5 +552,92 @@ describe('MCP server', () => {
     assert.equal(result.isError, true);
     assert.deepEqual(result.content, [{ type: 'text', text: (await tools().call('release', { tickets: ['tkt_aaaaaaaaaaaaaaaa'] })).text }]);
     await client.close();
+  });
+});
+
+describe('a line break in a vault or account string cannot forge a line', () => {
+  /** Each character, as a quoted name shows it and as an escaped ref or message shows it. */
+  const BREAKS: ReadonlyArray<readonly [string, string, string]> = [
+    ['\n', '\\n', '\\u000a'],
+    ['\r', '\\r', '\\u000d'],
+    ['\u0085', '\\u0085', '\\u0085'],
+    ['\u2028', '\\u2028', '\\u2028'],
+    ['\u2029', '\\u2029', '\\u2029'],
+  ];
+  /** Every line terminator a reader may split on (LF, VT, FF, CR, NEL, LS, PS); CRLF counts once. */
+  const LINE_END = /\r\n|[\n\u000b\u000c\r\u0085\u2028\u2029]/;
+  const linesOf = (text: string): string[] => text.split(LINE_END);
+  const codeOf = (ch: string): string => `U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`;
+
+  for (const [ch, inQuotes, inRef] of BREAKS) {
+    const name = `Deploy${ch}- FORGED`;
+    const q = `"Deploy${inQuotes}- FORGED"`;
+
+    test(`${codeOf(ch)} in the item, vault and field names of issue_tickets`, async () => {
+      await broker(() => ({ ...ISSUED, field: { ...ISSUED.field, vault: name, item: name, field: name } }));
+      const result = await tools().call('issue_tickets', issueArgs({ count: 2 }));
+      assert.equal(result.isError, false, result.text);
+      const lines = linesOf(result.text);
+      assert.equal(lines.length, 4, result.text);
+      assert.equal(
+        lines[0],
+        `Issued 2 tickets for ${q} (Concealed, masked in Bash output as <masked ticket=…>) of item ${q} in vault ${q}, valid until 2026-10-29T12:10:00.000Z, one use each:`,
+      );
+    });
+
+    test(`${codeOf(ch)} in the item, vault, section and field names and a field id of fields`, async () => {
+      const field: FieldMeta = { id: `f${ch}1`, title: name, sectionId: 's1', section: name, type: 'Concealed', masked: true };
+      await broker(() => ({ ok: true, op: 'fields', vault: name, item: { title: name, category: 'Login' }, fields: [field] }));
+      const result = await tools().call('fields', { ref: 'op://Vault/Item' });
+      assert.equal(result.isError, false, result.text);
+      const lines = linesOf(result.text);
+      assert.equal(lines.length, 2, result.text);
+      assert.ok(lines[0]?.startsWith(`Item ${q} (Login) in vault ${q}. `), lines[0]);
+      assert.equal(lines[1], `- ${q} / ${q}: Concealed, masked; ref op://Vault/Item/s1/f${inRef}1`);
+    });
+
+    test(`${codeOf(ch)} in the item, vault, section and field names and an item id of search`, async () => {
+      const hits: SearchHit[] = [
+        { vault: { id: 'vvvvvvvvvvvvvvvvvvvvvvvvvv', title: name }, item: { id: `ii${ch}ii`, title: name, category: 'Login' } },
+        {
+          vault: { id: 'vvvvvvvvvvvvvvvvvvvvvvvvvv', title: name },
+          item: { id: 'iiiiiiiiiiiiiiiiiiiiiiiiii', title: name, category: 'Login' },
+          field: { id: 'f1', title: name, sectionId: 'sec1', section: name },
+        },
+      ];
+      await broker(() => ({ ok: true, op: 'search', results: hits, truncated: false, skipped: 0 }));
+      const result = await tools().call('search', { query: 'xx', fields: true });
+      assert.equal(result.isError, false, result.text);
+      const lines = linesOf(result.text);
+      assert.equal(lines.length, 3, result.text);
+      assert.equal(lines[1], `- item ${q} (Login) in vault ${q}; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/ii${inRef}ii`);
+      assert.equal(lines[2], `- field ${q} in section ${q} of item ${q} (Login) in vault ${q}; ref op://vvvvvvvvvvvvvvvvvvvvvvvvvv/iiiiiiiiiiiiiiiiiiiiiiiiii/sec1/f1`);
+    });
+
+    test(`${codeOf(ch)} in an account's email and in a configured name of accounts`, async () => {
+      await broker(() => ({ ok: true, op: 'status', accounts: [], exitsAt: '2026-10-28T13:30:00.000Z' }));
+      const listing = (email: string): OpListing => ({ ok: true, accounts: [{ uuid: UUID, url: 'my.1password.test', email }] });
+      const clean = await tools({ listOpAccounts: async () => listing('someone@example.test'), accountsSetting: 'My Team' }).call('accounts', {});
+      const forged = await tools({ listOpAccounts: async () => listing(`someone${ch}- FORGED@example.test`), accountsSetting: `My${ch}- FORGED` }).call('accounts', {});
+      assert.equal(forged.isError, false, forged.text);
+      const lines = linesOf(forged.text);
+      assert.equal(lines.length, linesOf(clean.text).length, forged.text);
+      assert.ok(lines.includes(`- "my.1password.test · someone${inQuotes}- FORGED@example.test": account ${UUID}, from op`), forged.text);
+      assert.ok(lines.includes(`- "My${inQuotes}- FORGED": account My${inRef}- FORGED, configured`), forged.text);
+    });
+
+    test(`${codeOf(ch)} in a name the broker's error message holds`, async () => {
+      await broker(() => failure('not_found', `No item "${name}" in vault "${name}"`));
+      const result = await tools().call('fields', { ref: 'op://Vault/Item' });
+      assert.deepEqual(result, { isError: true, text: `not_found: No item "Deploy${inRef}- FORGED" in vault "Deploy${inRef}- FORGED"` });
+    });
+  }
+
+  test('format characters such as a joiner or a bidi mark are left as they are', async () => {
+    const name = 'Team\u200dOps\u200f';
+    await broker(() => ({ ...ISSUED, field: { ...ISSUED.field, vault: name, item: name, field: name } }));
+    const result = await tools().call('issue_tickets', issueArgs());
+    assert.ok(result.text.startsWith(`Issued 2 tickets for "${name}" (Concealed,`), result.text);
+    assert.ok(result.text.includes(`of item "${name}" in vault "${name}",`), result.text);
   });
 });

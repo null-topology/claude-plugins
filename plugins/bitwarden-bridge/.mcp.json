@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "bw": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/server.js"],
+      "env": {
+        "BW_BRIDGE_IDLE_MINUTES": "${user_config.idle_window_minutes}",
+        "BW_BRIDGE_BW_PATH": "${user_config.bw_path}",
+        "BW_BRIDGE_LANGUAGE": "${user_config.language}"
+      }
+    }
+  }
+}

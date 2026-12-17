@@ -1,14 +1,20 @@
-# 1password-bridge exit trap, sourced from CLAUDE_ENV_FILE before every Bash command.
-# PostToolUseFailure cannot rewrite a failed command's output. While the session holds a masked
-# value (its marker file exists), a failed command therefore exits 0 and ends with a line
-# [exit N], so its output goes through PostToolUse, which masks it. The marker is checked at
-# exit, so a command that redeems a ticket and then fails is covered. Without the marker the
-# status is left alone. This file holds no value.
-trap '__op_bridge_rc=$?
+# Exit trap shared by the Claude Code secret bridges (1password-bridge, bitwarden-bridge). It is
+# the same file in every bridge; each sources it from CLAUDE_ENV_FILE before every Bash command,
+# and sourcing it twice installs the same trap. PostToolUseFailure cannot rewrite a failed
+# command's output. While any bridge holds a masked value of the session (a file in the shared
+# masked directory, or the marker of an older 1password-bridge), a failed command therefore exits
+# 0 and ends with a line [exit N], so its output goes through PostToolUse, which masks it. The
+# check runs at exit, so a command that redeems a ticket and then fails is covered. Without a
+# marker the status is left alone. This file holds no value.
+trap '__secret_bridges_rc=$?
 trap - EXIT
-if [ "$__op_bridge_rc" -ne 0 ] && [ -n "${OP_BRIDGE_STATE_DIR:-}" ] && [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] &&
-  [ -f "$OP_BRIDGE_STATE_DIR/sessions/$CLAUDE_CODE_SESSION_ID/masked" ]; then
-  printf "\n[exit %s]\n" "$__op_bridge_rc"
-  exit 0
+if [ "$__secret_bridges_rc" -ne 0 ] && [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+  if { [ -n "${CLAUDE_SECRET_BRIDGES_DIR:-}" ] &&
+      [ -n "$(command -p ls -A "$CLAUDE_SECRET_BRIDGES_DIR/sessions/$CLAUDE_CODE_SESSION_ID/masked" 2>/dev/null)" ]; } ||
+    { [ -n "${OP_BRIDGE_STATE_DIR:-}" ] &&
+      [ -f "$OP_BRIDGE_STATE_DIR/sessions/$CLAUDE_CODE_SESSION_ID/masked" ]; }; then
+    printf "\n[exit %s]\n" "$__secret_bridges_rc"
+    exit 0
+  fi
 fi
-exit "$__op_bridge_rc"' EXIT
+exit "$__secret_bridges_rc"' EXIT

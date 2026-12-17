@@ -1,23 +1,27 @@
 /**
  * PostToolUseFailure, for Bash only: a failed command's output cannot be
  * rewritten. A failed command leaves the board; a board failure is logged on
- * its own and the check still runs. While the session holds masks, the broker
- * checks the error text: the model is told which ticket's value it holds
- * (every ticket with more labels after masking than the error already
- * quoted), or that it may hold one, naming no ticket, when the check could
- * not run, the broker lacks a ticket's mask, or no ticket's labels grew. Any
- * other tool is ignored, whatever the matcher in hooks.json lets through.
- * Failed shell commands normally reach PostToolUse instead, through the exit
- * trap (bin/exit-trap.sh).
+ * its own and the check still runs. While this bridge holds masks in the
+ * session, its broker checks the error text: the model is told which ticket's
+ * value it holds (every ticket with more labels after masking than the error
+ * already quoted), or that it may hold one, naming no ticket, when the check
+ * could not run, the broker lacks a ticket's mask, or no ticket's labels
+ * grew. Only this bridge's marker and tickets count: each installed bridge's
+ * failure hook reports its own, so no warning is repeated. Any other tool is
+ * ignored, whatever the matcher in hooks.json lets through. Failed shell
+ * commands normally reach PostToolUse instead, through the exit trap
+ * (bin/exit-trap.sh).
  */
 
-import { PROTOCOL_VERSION } from '../version.ts';
+import { socketAsk, type AskMask } from '../coexist/peer.ts';
+import { TICKET_PREFIX } from '../paths.ts';
+import { MAX_OUTPUT_BYTES } from '../protocol.ts';
 import { boardFailed } from './board-hooks.ts';
-import { brokerAsk, BrokerFailure, type AskBroker } from './broker.ts';
+import { HOOK_BROKER_TIMEOUT_MS } from './broker.ts';
 import { maskedSession, type HookContext, type HookOutput } from './common.ts';
 import { logHookError } from './log.ts';
 
-const MASK_LABEL = /<masked ticket=(tkt_[a-z2-7]{16})>/g;
+const MASK_LABEL = new RegExp(`<masked ticket=(${TICKET_PREFIX}[a-z2-7]{16})>`, 'g');
 
 /** How many mask labels `text` holds per ticket id, in order of first appearance. */
 function labelCounts(text: string): Map<string, number> {
@@ -29,7 +33,7 @@ function labelCounts(text: string): Map<string, number> {
   return counts;
 }
 
-export async function postToolUseFailure(ctx: HookContext, ask: AskBroker = brokerAsk(ctx)): Promise<HookOutput | undefined> {
+export async function postToolUseFailure(ctx: HookContext, ask: AskMask = socketAsk(MAX_OUTPUT_BYTES)): Promise<HookOutput | undefined> {
   if (ctx.input['tool_name'] !== 'Bash') return undefined;
   try {
     boardFailed(ctx);
@@ -44,10 +48,9 @@ export async function postToolUseFailure(ctx: HookContext, ask: AskBroker = brok
   // An unreadable marker leaves the coverage unknown: only the warning is left.
   if (!masked.unreadable) {
     try {
-      const answer = await ask({ v: PROTOCOL_VERSION, op: 'mask', session: masked.id, tickets: masked.tickets, output: error });
-      // A failure answer (`displaced` included) is logged with its code; it and a broker lacking a mask leave the warning.
-      if (!answer.ok) throw new BrokerFailure(answer.code);
-      if (answer.op === 'mask' && answer.known) {
+      // A failure answer (`displaced` included) rejects with its code, which is logged; it and a broker lacking a mask leave the warning.
+      const answer = await ask(ctx.self, masked.id, masked.tickets, error, HOOK_BROKER_TIMEOUT_MS);
+      if (answer.known) {
         if (!answer.changed) return undefined;
         // Masking keeps the labels the error already quoted, so a ticket's count grows only when one of
         // its values was masked. Known limit: a needle overlapping a quoted label breaks that label, so

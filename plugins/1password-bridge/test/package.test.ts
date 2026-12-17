@@ -110,18 +110,18 @@ describe('0.1.0 leftovers', () => {
   });
 });
 
-describe('release 0.3.0', () => {
-  test('the version is 0.3.0 everywhere, the marketplace entry included', () => {
+describe('release 0.4.0', () => {
+  test('the version is 0.4.0 everywhere, the marketplace entry included', () => {
     const manifest = readJson<{ version: string; description: string }>('.claude-plugin/plugin.json');
     const market = readJson<{ plugins: { name: string; version: string; description: string }[] }>('../../.claude-plugin/marketplace.json');
     const entry = market.plugins.find((p) => p.name === '1password-bridge');
     const lock = readJson<{ version: string; packages: Record<string, { version?: string }> }>('package-lock.json');
-    assert.equal(VERSION, '0.3.0');
-    assert.equal(PACKAGE.version, '0.3.0');
-    assert.equal(manifest.version, '0.3.0');
-    assert.equal(entry?.version, '0.3.0');
-    assert.equal(lock.version, '0.3.0');
-    assert.equal(lock.packages['']?.version, '0.3.0');
+    assert.equal(VERSION, '0.4.0');
+    assert.equal(PACKAGE.version, '0.4.0');
+    assert.equal(manifest.version, '0.4.0');
+    assert.equal(entry?.version, '0.4.0');
+    assert.equal(lock.version, '0.4.0');
+    assert.equal(lock.packages['']?.version, '0.4.0');
     for (const text of [manifest.description, PACKAGE.description, entry?.description ?? '']) {
       assert.match(text, /ticket/, text);
       assert.doesNotMatch(text, /environment variable/, text);
@@ -136,9 +136,26 @@ describe('release 0.3.0', () => {
 
   test('the README states the limits settled in the phase 3 review', () => {
     const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-    for (const needle of ['`trap … EXIT`', '`exec`', 'normally ends with', '`mask_kept`', 'until all of them are released', 'MCP tool', 'keys', '7 days and 1 hour', 'can still be issued']) {
+    for (const needle of ['normally ends with', '`mask_kept`', 'until all of them are released', 'MCP tool', 'keys', '7 days and 1 hour', 'can still be issued']) {
       assert.ok(readme.includes(needle), needle);
     }
     assert.doesNotMatch(readme, /not seen for 7 days,|cannot be issued/);
+  });
+
+  test('the README states its limits generically', () => {
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    assert.doesNotMatch(readme, /`trap … EXIT`|`exec`|by elimination|any process running as you|not recognised/);
+    const limits = readme.slice(readme.indexOf('## Limits'), readme.indexOf('\n## ', readme.indexOf('## Limits') + 1));
+    for (const needle of ['not a barrier against the agent', 'shorter than 8 characters', 'Bash output']) {
+      assert.ok(limits.includes(needle), needle);
+    }
+  });
+
+  test('the README describes the use beside bitwarden-bridge, the shared directory and protocol 4', () => {
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    for (const needle of ['## Using it beside bitwarden-bridge', 'claude-secret-bridges', 'CLAUDE_SECRET_BRIDGES_DIR', 'peer_outdated', 'broker-v4.sock', 'masked/1password-bridge']) {
+      assert.ok(readme.includes(needle), needle);
+    }
+    assert.doesNotMatch(readme, /broker-v(?!4\.sock)\d/);
   });
 });

@@ -1,6 +1,6 @@
 ---
 name: using-secrets
-description: Use when a command needs a secret kept in 1Password (an API token, a password, a key, a one-time code), when the user asks to use or pass such a credential or to write one into a file, and whenever Bash output shows an "op-bridge:" error, an "[exit N]" last line, a "<masked ticket=…>" label or a "[1password-bridge: …]" note. Covers search, fields, issue_tickets, "$(op-bridge redeem …)", reading failures, release, and when the next step is the user's.
+description: Use when a command needs a secret kept in 1Password (an API token, a password, a key, a one-time code), when the user asks to use or pass such a credential or to write one into a file, and whenever Bash output shows an "op-bridge:" error, an "[exit N]" last line, a "<masked ticket=…>" label or a "[secret bridges: output withheld …]" note. Covers search, fields, issue_tickets, "$(op-bridge redeem …)", reading failures, release, and when the next step is the user's.
 ---
 
 # Using 1Password secrets in commands
@@ -115,16 +115,24 @@ PW="$(op-bridge redeem tkt_…)" && PGPASSWORD="$PW" psql -h db.internal -U app 
 
 ## Plugin notes in the output
 
-- `[1password-bridge: output withheld, masking failed; call release with …]`: this call's output
-  could not be masked. The command did run, so check its outcome before repeating anything with
-  side effects. The cause may pass (a hook timeout, a very large output), or the broker may have
-  lost those masks. Do not release on your own: releasing lifts masks the broker may still hold,
-  and the values then show in plain text. Tell the user; if Bash output keeps coming back
-  withheld, the masks are gone, and the user decides whether to release the named tickets.
-- `[1password-bridge: output withheld, the masking marker of this session cannot be read …]`:
-  there is nothing to release. Tell the user.
-- A warning that failed output contains, or may contain, an unmasked value: do not repeat it, and
-  tell the user, who may need to rotate it.
+`[secret bridges: output withheld, masking failed; …]` replaces every string of a Bash call's
+output that could not be masked. The command did run, so check its outcome before repeating
+anything with side effects. After the `;` comes one part per secret bridge that failed (this
+plugin is `1password-bridge`), separated by `;`:
+
+- `<bridge>: call its release tool with … to stop masking`: that bridge's broker could not mask
+  this output (it did not answer in time, or could not be reached), or no longer holds the masks
+  of the named tickets (after a restart, for example). The cause may pass (a slow or busy broker,
+  a very large output), and it can repeat while the masks are still held, so repeated withholding
+  alone does not tell which it is. Do not release on your own: releasing lifts masks the broker
+  may still hold, and the values then show in plain text. Tell the user, who decides whether to
+  release the named tickets.
+- `<bridge>: its masking marker cannot be read; …`, `<bridge>: its masks cannot be reached in this
+  session; …` and `the masking markers of this session cannot be read; …`: there is nothing for
+  you to release, and the output stays withheld as the note says. Tell the user.
+
+A warning that failed output contains, or may contain, an unmasked value: do not repeat it, and
+tell the user, who may need to rotate it.
 
 ## Release
 

@@ -4,7 +4,7 @@
  */
 
 export interface MaskEntry {
-  /** What each needle becomes, such as `<masked ticket=tkt_…>`. */
+  /** What each needle becomes, such as `<masked ticket=…>`. */
   readonly replacement: string;
   readonly needles: readonly string[];
 }

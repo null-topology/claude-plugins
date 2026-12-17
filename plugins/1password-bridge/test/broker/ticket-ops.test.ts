@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { maskedMarkerPath } from '../../src/paths.ts';
+import { markTicket, readMarker } from '../../src/coexist/markers.ts';
+import { markerPath } from '../../src/coexist/paths.ts';
 import { TICKET_ID_PATTERN, type Response } from '../../src/protocol.ts';
-import { markTicket } from '../../src/session-files.ts';
 import { PROTOCOL_VERSION } from '../../src/version.ts';
 import { TOKEN_VALUE } from './fixtures.ts';
 import { call, harness, issue, issueRequest, OTHER_SESSION, SESSION, type Harness } from './harness.ts';
@@ -93,9 +93,12 @@ describe('release', () => {
   });
 
   test('removes the ids from the marker also when the broker does not know them', async () => {
-    markTicket(h.stateDir, SESSION, 'tkt_zzzzzzzzzzzzzzzz');
+    markTicket(h.sharedDir, SESSION, '1password-bridge', 'tkt_zzzzzzzzzzzzzzzz');
+    markTicket(h.sharedDir, SESSION, '1password-bridge', 'tkt_yyyyyyyyyyyyyyyy');
     await call(h.options.socketPath, { v, op: 'release', session: SESSION, tickets: ['tkt_zzzzzzzzzzzzzzzz'] });
-    assert.equal(existsSync(maskedMarkerPath(h.stateDir, SESSION)), false);
+    assert.deepEqual(readMarker(h.sharedDir, SESSION, '1password-bridge'), ['tkt_yyyyyyyyyyyyyyyy']);
+    await call(h.options.socketPath, { v, op: 'release', session: SESSION, tickets: ['tkt_yyyyyyyyyyyyyyyy'] });
+    assert.equal(existsSync(markerPath(h.sharedDir, SESSION, '1password-bridge')), false);
   });
 });
 

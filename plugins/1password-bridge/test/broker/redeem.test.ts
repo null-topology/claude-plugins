@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { platformDialog, type Dialog, type Runner, type RunResult } from '../../src/broker/dialog.ts';
 import { TICKET_TTL_MS } from '../../src/broker/tickets.ts';
-import { boardDir, maskedMarkerPath } from '../../src/paths.ts';
+import { readMarker } from '../../src/coexist/markers.ts';
+import { markerDir, markerPath } from '../../src/coexist/paths.ts';
+import { boardDir, BRIDGE_NAME as BRIDGE } from '../../src/paths.ts';
 import { encodeAck, MAX_LINE_BYTES, parseResponse, type Request, type Response } from '../../src/protocol.ts';
-import { readMarker, writeSessionInfo } from '../../src/session-files.ts';
+import { writeSessionInfo } from '../../src/session-files.ts';
 import { PROTOCOL_VERSION } from '../../src/version.ts';
 import { FakeClock } from './clock.ts';
 import { ITEM_ID, TOKEN_ID, TOKEN_VALUE, VAULT } from './fixtures.ts';
@@ -167,7 +169,9 @@ describe('redeem: approve and deliver', () => {
     assert.ok(!JSON.stringify(shown.approval).includes(TOKEN_VALUE));
     shown.answer('approve');
     assert.deepEqual(parseResponse((await lines.next()) ?? '', 'redeem'), { ok: true, op: 'redeem', value: TOKEN_VALUE });
-    assert.deepEqual(readMarker(h.stateDir, SESSION), [id], 'the marker is written before the value leaves');
+    assert.deepEqual(readMarker(h.sharedDir, SESSION, BRIDGE), [id], 'the marker is written before the value leaves');
+    assert.ok(existsSync(join(h.sharedDir, 'sessions', SESSION, 'masked', '1password-bridge')), 'in the shared directory');
+    assert.equal(existsSync(join(h.stateDir, 'sessions', SESSION, 'masked')), false, 'never at the 0.3.0 location');
     socket.write(encodeAck('received'));
     socket.end(encodeAck('delivered'));
     await once(socket, 'close');
@@ -281,7 +285,8 @@ describe('redeem: approve and deliver', () => {
     await waitFor('the window', () => w.shown.length === 1);
     w.shown[0]?.answer('approve');
     assert.deepEqual(parseResponse((await lines.next()) ?? '', 'redeem'), { ok: true, op: 'redeem', value: TOKEN_VALUE });
-    const closed = once(socket, 'close');
+    // A plain wait for close: `events.once` would reject on an `error` the racing write may emit first.
+    const closed = new Promise((resolve) => socket.once('close', resolve));
     // A partial ack line, one byte every 25 ms: never a newline, never 300 ms quiet.
     const partial = encodeAck('received').replace('\n', '');
     let sent = 0;
@@ -305,8 +310,9 @@ describe('redeem: approve and deliver', () => {
     const { h, w, path } = await setup();
     const [id = ''] = await issue(path);
     running(h.stateDir, 'make deploy');
-    // A directory where the marker file goes: reading or replacing it fails.
-    mkdirSync(maskedMarkerPath(h.stateDir, SESSION), { recursive: true });
+    // A file where the shared `masked` directory goes: reading or writing the marker fails.
+    mkdirSync(dirname(markerDir(h.sharedDir, SESSION)), { recursive: true });
+    writeFileSync(markerDir(h.sharedDir, SESSION), '');
     const answer = call(path, redeemRequest(id));
     await waitFor('the window', () => w.shown.length === 1);
     w.shown[0]?.answer('approve');
@@ -314,7 +320,7 @@ describe('redeem: approve and deliver', () => {
     assert.equal(failure(res), 'internal');
     assert.ok(!JSON.stringify(res).includes(TOKEN_VALUE));
     assert.deepEqual(await call(path, { v, op: 'mask', session: SESSION, tickets: [], output: TOKEN_VALUE }), NO_MASKS);
-    rmSync(maskedMarkerPath(h.stateDir, SESSION), { recursive: true, force: true });
+    rmSync(markerDir(h.sharedDir, SESSION), { recursive: true, force: true });
     const again = await redeemOpen(path, id);
     await waitFor('a second window', () => w.shown.length === 2);
     again.socket.destroy();
@@ -335,7 +341,7 @@ describe('redeem: approve and deliver', () => {
       const res = await answer;
       assert.equal(failure(res), 'voided');
       assert.ok(!JSON.stringify(res).includes(TOKEN_VALUE));
-      assert.equal(existsSync(maskedMarkerPath(h.stateDir, SESSION)), false, 'no marker');
+      assert.equal(existsSync(markerPath(h.sharedDir, SESSION, BRIDGE)), false, 'no marker');
       assert.deepEqual(await call(path, { v, op: 'mask', session: SESSION, tickets: [], output: TOKEN_VALUE }), NO_MASKS);
       assert.equal(failure(await call(path, redeemRequest(id))), 'unknown');
     });
@@ -605,7 +611,7 @@ describe('redeem: the TTL', () => {
       assert.equal(failure(res), 'expired');
       assert.ok(!JSON.stringify(res).includes(TOKEN_VALUE));
       assert.equal(fetched, 0, 'nothing fetched');
-      assert.equal(existsSync(maskedMarkerPath(h.stateDir, SESSION)), false, 'no marker');
+      assert.equal(existsSync(markerPath(h.sharedDir, SESSION, BRIDGE)), false, 'no marker');
       assert.deepEqual(await call(path, { v, op: 'mask', session: SESSION, tickets: [], output: TOKEN_VALUE }), NO_MASKS);
       assert.equal(clock.overdue(), 0, 'the expiry timer is cleared');
       assert.equal(failure(await call(path, redeemRequest(id))), 'expired', 'not burned');
@@ -714,7 +720,7 @@ describe('redeem: release while the value is in flight', () => {
       const res = await answer;
       assert.equal(failure(res), 'voided');
       assert.ok(!JSON.stringify(res).includes(TOKEN_VALUE));
-      assert.equal(existsSync(maskedMarkerPath(h.stateDir, SESSION)), false, 'no marker');
+      assert.equal(existsSync(markerPath(h.sharedDir, SESSION, BRIDGE)), false, 'no marker');
       assert.deepEqual(await call(path, { v, op: 'mask', session: SESSION, tickets: [], output: TOKEN_VALUE }), NO_MASKS);
       assert.equal(failure(await call(path, redeemRequest(id))), 'voided');
     });
@@ -728,9 +734,9 @@ describe('redeem: release while the value is in flight', () => {
     await waitFor('the window', () => w.shown.length === 1);
     w.shown[0]?.answer('approve');
     assert.deepEqual(parseResponse((await lines.next()) ?? '', 'redeem'), { ok: true, op: 'redeem', value: TOKEN_VALUE });
-    assert.deepEqual(readMarker(h.stateDir, SESSION), [id], 'armed before the value left');
+    assert.deepEqual(readMarker(h.sharedDir, SESSION, BRIDGE), [id], 'armed before the value left');
     assert.equal(await releaseResult(path, id), 'in_flight');
-    assert.equal(existsSync(maskedMarkerPath(h.stateDir, SESSION)), false, 'the marker id is gone');
+    assert.equal(existsSync(markerPath(h.sharedDir, SESSION, BRIDGE)), false, 'the marker id is gone');
     assert.deepEqual(
       await call(path, { v, op: 'mask', session: SESSION, tickets: [], output: `x ${TOKEN_VALUE}` }),
       NO_MASKS,
@@ -823,7 +829,7 @@ describe('redeem: the masks it arms', () => {
     const res = await call(path, { v, op: 'release', session: SESSION, tickets: [a, a] });
     assert.deepEqual(res, { ok: true, op: 'release', results: [{ ticket: a, result: 'mask_kept' }] });
     assert.equal(await maskChanged(path, b), true, 'the value stays masked under b');
-    assert.deepEqual(readMarker(h.stateDir, SESSION), [b]);
+    assert.deepEqual(readMarker(h.sharedDir, SESSION, BRIDGE), [b]);
   });
 
   test('duplicate ids of both holders: [a, b, a, b] answers each ticket once unmasked and nothing masks after', async () => {
@@ -841,7 +847,7 @@ describe('redeem: the masks it arms', () => {
       ],
     });
     assert.deepEqual(await call(path, { v, op: 'mask', session: SESSION, tickets: [], output: TOKEN_VALUE }), NO_MASKS);
-    assert.equal(existsSync(maskedMarkerPath(h.stateDir, SESSION)), false, 'the marker is gone');
+    assert.equal(existsSync(markerPath(h.sharedDir, SESSION, BRIDGE)), false, 'the marker is gone');
   });
 
   test("an owned ticket and another session's ticket that delivered the same value: unmasked and not_owner; the other session still masks", async () => {
@@ -867,7 +873,7 @@ describe('redeem: the masks it arms', () => {
       { ok: true, op: 'mask', known: true, changed: true, output: `x <masked ticket=${b}>`, missing: [] },
       'the other session still masks the value',
     );
-    assert.deepEqual(readMarker(h.stateDir, OTHER_SESSION), [b], "the other session's marker is untouched");
+    assert.deepEqual(readMarker(h.sharedDir, OTHER_SESSION, BRIDGE), [b], "the other session's marker is untouched");
   });
 
   test('a ticket in flight released alone answers in_flight; the other holder still masks and the late delivery does not re-arm', async () => {
@@ -880,7 +886,7 @@ describe('redeem: the masks it arms', () => {
     assert.deepEqual(res, { ok: true, op: 'release', results: [{ ticket: b, result: 'in_flight' }] });
     assert.equal(await maskChanged(path, a), true, 'the value stays masked under a');
     await acknowledge(flying);
-    assert.deepEqual(readMarker(h.stateDir, SESSION), [a]);
+    assert.deepEqual(readMarker(h.sharedDir, SESSION, BRIDGE), [a]);
     // Had the delivery armed b again, releasing a would answer mask_kept and the value would stay masked.
     const last = await call(path, { v, op: 'release', session: SESSION, tickets: [a] });
     assert.deepEqual(last, { ok: true, op: 'release', results: [{ ticket: a, result: 'unmasked' }] });
@@ -906,7 +912,7 @@ describe('redeem: the masks it arms', () => {
     assert.deepEqual(await call(path, nothing), NO_MASKS);
     await acknowledge(flying);
     assert.deepEqual(await call(path, nothing), NO_MASKS, 'the late delivery armed nothing');
-    assert.equal(existsSync(maskedMarkerPath(h.stateDir, SESSION)), false, 'the marker is gone');
+    assert.equal(existsSync(markerPath(h.sharedDir, SESSION, BRIDGE)), false, 'the marker is gone');
   });
 
   test('an error while building the mask patterns answers internal with a fixed message', async () => {

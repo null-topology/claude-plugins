@@ -93,7 +93,7 @@ is not enough), then `issue_tickets` on the field ref.
    command of the owner with its directory, those that name the ticket first. On macOS a long
    command shows its first line and expands on request; zenity shows up to 40 lines of each.
 5. Approve: the broker reads the field again; for a secret of 8 or more characters it lists the
-   ticket in the session's `masked` marker and arms the mask, then sends the value. `op-bridge` prints it, with no
+   ticket in its marker file in the session's shared `masked` directory and arms the mask, then sends the value. `op-bridge` prints it, with no
    newline, and confirms delivery. The ticket is used. Deny: the ticket is burned and `op-bridge`
    fails with `denied`.
 
@@ -138,7 +138,8 @@ masked; `issue_tickets` says so in its preview. The preview and the window go by
 issue; masking goes by the value fetched at approve.
 
 At approve, before a secret of 8 or more characters leaves the broker, the broker adds the value to
-the session's masks and lists the ticket id in the session's `masked` marker file (ids only). A mask covers the value
+the session's masks and lists the ticket id in its marker file, `masked/1password-bridge` in the
+session's shared directory (ids only; see [What it injects](#what-it-injects)). A mask covers the value
 itself, its JSON-escaped and URL-encoded forms, its base64 forms (standard, unpadded, URL-safe and
 wrapped at 76 columns, of the value and of the value plus a newline), and each trimmed line of 8 or
 more characters of a multi-line value, except PEM armor lines.
@@ -154,16 +155,10 @@ which names the tickets to `release` when it can. Numbers, booleans, keys and th
 `type` and `mode` keys stay as they were. An output nested too deep to walk is replaced by the
 note in the plain Bash output format (`stdout` and `stderr` both the note).
 
-A failed command's output cannot be rewritten. For failed Bash commands the plugin installs an exit
-trap: while the marker exists, a command that fails normally ends with a line `[exit N]` and exits
-0, so the output goes through masking. Claude reads that line before treating a command as
-successful. The trap runs only when the shell exits through it: a command that sets its own
-`trap … EXIT`, replaces the shell with `exec`, or whose shell is killed by a signal fails as usual,
-and its output reaches Claude unmasked. A child process killed by a signal
-does not skip the trap: after a SIGKILLed child the output still ends with `[exit 137]`. Claude is told not to use an EXIT trap or `exec` in a command that
-redeems a ticket. When a failed Bash command's output reaches the hooks unmasked, the broker
-checks it: Claude is told which ticket's value it holds, or, when the
-check cannot run or cannot name a ticket, that it may hold an unmasked value.
+A failed command's output cannot be rewritten, so while the marker exists a failed Bash command
+normally ends with a line `[exit N]` and exits 0, and its output goes through masking. Claude
+reads that line before treating a command as successful. When a failed command's output reaches
+the hooks unmasked, Claude is told which ticket's value it may hold.
 
 A mask lasts until the session ends or its ticket is released. One value delivered by several
 tickets has one mask; it stays until all of them are released. `release` drops a ticket's mask and
@@ -190,14 +185,24 @@ connected to the broker's socket, and no session holds a ticket that can still b
 request for that session. A restart forgets every ticket: `redeem` answers `unknown` and Claude
 issues new ones.
 
-The socket is `<state dir>/run/broker-v3.sock` when that path is at most 100 bytes. When it is
-longer, the socket moves to `$XDG_RUNTIME_DIR/1password-bridge/broker-v3.sock` (when
+The socket is `<state dir>/run/broker-v4.sock` when that path is at most 100 bytes. When it is
+longer, the socket moves to `$XDG_RUNTIME_DIR/1password-bridge/broker-v4.sock` (when
 `XDG_RUNTIME_DIR` is set and absolute and that path is at most 100 bytes), else to
-`<tmpdir>/1password-bridge-<uid>/broker-v3.sock`. That last path is not length-checked and may
+`<tmpdir>/1password-bridge-<uid>/broker-v4.sock`. That last path is not length-checked and may
 exceed the platform's socket path limit. Before every connect, the MCP server, the hooks
 and `op-bridge` check that the socket's directory is a real directory owned by you with no group
 or other permission bits, and that the socket is a socket owned by you. When a check fails they
 neither connect nor start a broker. On Windows, which has no uids, the check is skipped.
+
+## Using it beside bitwarden-bridge
+
+1password-bridge and bitwarden-bridge can be installed alone or together. Each masks the Bash
+output with every bridge that delivered a value in the session, so a command that prints values
+from both is masked whichever hook finishes last. The two share one state directory,
+`~/.local/state/claude-secret-bridges` (or `$XDG_STATE_HOME/claude-secret-bridges`), where each
+registers per session and keeps its marker, and one exit trap. With bitwarden-bridge installed,
+update 1password-bridge to 0.4.0 or later: beside an older 1password-bridge, `bw-bridge redeem`
+refuses with `peer_outdated`.
 
 ## Install
 
@@ -251,27 +256,27 @@ before the update may still run the old version's SessionStart hook, and its red
 
 ## What it injects
 
-- **MCP server `op`** with the five tools above and instructions for Claude: use a value only
-  through `"$(op-bridge redeem <ticket>)"` inside the command that needs it; never echo, print,
-  encode or write it; values are masked in Bash output only, so keep a value inside Bash commands
-  and do not open a file that may hold one with another tool or print it in a background command;
-  do not hand ticket ids to other
-  agents (a subagent issues its own); read the
-  `[exit N]` line before treating a command as successful; do not set an EXIT trap or use `exec`
-  in a command that redeems a ticket; tell you when a warning says a value appeared unmasked.
-- **Three lines in the session's `CLAUDE_ENV_FILE`**, which Claude Code sources before every Bash
-  command: `OP_BRIDGE_STATE_DIR` (where the plugin keeps its state), `<plugin>/bin` prepended to
+- **MCP server `op`** with the five tools above and instructions for Claude: find refs with
+  `search` and `fields`; use a value only through `"$(op-bridge redeem <ticket>)"` inside the
+  command that needs it; never echo, print, encode or write it; values are masked in Bash output
+  only, so keep a value inside Bash commands; do not hand ticket ids to other agents (a subagent
+  issues its own); read the `[exit N]` line before treating a command as successful; tell you when
+  a warning says a value appeared unmasked.
+- **Four lines in the session's `CLAUDE_ENV_FILE`**, which Claude Code sources before every Bash
+  command: `OP_BRIDGE_STATE_DIR` (where the plugin keeps its state), `CLAUDE_SECRET_BRIDGES_DIR`
+  (the shared directory the exit trap checks), `<plugin>/bin` prepended to
   `PATH` (for `op-bridge`), and the sourcing of `<plugin>/bin/exit-trap.sh`. No value is ever
   written there.
 - **Hooks**, each a short `node` process. PreToolUse, PostToolUse and PostToolUseFailure run on
   every Bash call (PreToolUse also on the plugin's own tools), Stop and SubagentStop at every turn
   end; other tool calls run no hook. A hook with nothing to mask costs its startup, a few tens of
-  milliseconds per Bash call; a masking call can wait for the broker for up to 8 seconds.
+  milliseconds per Bash call; a masking call can wait for the brokers for up to 12 seconds in all.
   - SessionStart: prepares the session's state directory, records the directory the session
-    started in, appends the lines above, removes what 0.1.0 kept per session (`grants.json`,
-    `env`), removes state of sessions not seen for 7 days and 1 hour (the broker forgets a
-    session's tickets and masks after 7 days without a request for it), and reports missing
-    dependencies.
+    started in and the shared directory its hooks use (the broker, which serves every session,
+    writes the session's marker there), appends the lines above, removes what 0.1.0 kept per
+    session (`grants.json`, `env`), removes state of sessions not seen for 7 days and 1 hour (the
+    broker forgets a session's tickets and masks after 7 days without a request for it), and
+    reports missing dependencies.
   - PreToolUse on `^Bash$`: adds the command to the session's list of running commands (command
     text, directory, agent; no values). The command itself is never rewritten. PreToolUse on
     `fields`, `issue_tickets` and `release`: puts the live session id, transcript path, agent id
@@ -290,20 +295,18 @@ No hook ever prints a value, and every hook exits 0. Every hook run but SessionE
 session as seen. When a hook cannot act, it logs a code to `log/hook.log`, never a value.
 
 State lives under `CLAUDE_PLUGIN_DATA` (else `$XDG_STATE_HOME/1password-bridge`, else
-`~/.local/state/1password-bridge`): per session the list of running commands, the `masked`
-marker, a `last-seen` file and `session.json`; the hooks' log at `log/hook.log` and the broker's at
+`~/.local/state/1password-bridge`): per session the list of running commands, a `last-seen` file
+and `session.json`; the hooks' log at `log/hook.log` and the broker's at
 `log/broker.log`; the broker's socket under `run/`, or, when that path is too long for a socket,
-under `$XDG_RUNTIME_DIR/1password-bridge/` or `<tmp>/1password-bridge-<uid>/`. None of these hold
-a value.
+under `$XDG_RUNTIME_DIR/1password-bridge/` or `<tmp>/1password-bridge-<uid>/`. The marker lives in
+the shared directory `<shared>` (`$XDG_STATE_HOME/claude-secret-bridges`, else
+`~/.local/state/claude-secret-bridges`): per session `<shared>/sessions/<id>/masked/1password-bridge`
+(ticket ids) and the registry entry `<shared>/sessions/<id>/bridges/1password-bridge.json` (the
+broker's socket, protocol version and ticket prefix). None of these hold a value.
 
 ## Limits
 
-- **Not a barrier against the agent.** An agent that wants a value can print it in a way the masks
-  do not recognise, or write it to a file. The plugin stops accidents, not intent.
-- **Attribution is by elimination.** The broker cannot see which process called `op-bridge`. It
-  attributes a redeem to the ticket's owner only while no other agent of the session runs a
-  command. A process the hooks do not track (a detached process, a Monitor command) can redeem
-  while the owner alone runs commands; the window then shows the owner's commands.
+- **A safety net.** The plugin guards against accidental exposure; it is not a barrier against the agent.
 - **Concurrent agents wait.** While another agent of the session runs a command, or the ticket's
   owner runs none, a redeem waits up to 30 seconds and may fail with `other_agent` or
   `no_command`.
@@ -316,16 +319,11 @@ a value.
   another program's output is not masked there.
   Releasing a ticket shows earlier copies in plain text the next time they are read. Telemetry
   taken outside the masking hook, such as an OpenTelemetry export, may receive the output unmasked.
-- **Other encodings are not recognised.** A value printed in any form other than those listed under
-  [Masking](#masking), such as hex, a hash, or part of a larger base64 blob, is not masked.
 - **Short values are not masked.** A value shorter than 8 characters is delivered unmasked. The
   window's note goes by the field at issue: a value changed in 1Password to a shorter one before
   approve is delivered unmasked although the window said masked.
 - **Failed commands report success** while the session holds a mask, normally with `[exit N]` as
-  the last line. A command that sets its own `trap … EXIT`, uses `exec`, or whose shell is killed
-  by a signal skips the exit trap: it fails as usual and its output is not
-  masked. A command that redirects its
-  own stdout (`exec >/dev/null`) also hides the `[exit N]` line.
+  the last line.
 - **Withheld output keeps its format.** When masking fails, every string becomes a note; numbers,
   booleans, keys and `type` and `mode` strings stay, and an output too deep to walk becomes the
   note in the plain Bash output format.
@@ -335,13 +333,10 @@ a value.
   against prefix allow rules, so such a command may need your permission approval in default mode,
   besides the redeem window.
 - **The socket path is computed twice.** `op-bridge` computes it from the Bash command's
-  environment, the broker from the MCP server's. When `<state dir>/run/broker-v3.sock` is longer
+  environment, the broker from the MCP server's. When `<state dir>/run/broker-v4.sock` is longer
   than 100 bytes, the path falls back to `XDG_RUNTIME_DIR` or the temporary directory, and the
   temporary directory's path is not length-checked. When the two computed socket paths differ,
   every redeem fails with `broker_down`.
-- **The broker's socket is yours.** While the broker runs, any process running as you can call
-  `search` or `fields` on its socket and read item metadata (titles, types, no values). A redeem still needs
-  a running command on the session's list and your approval in the window.
 - **Auto mode.** The auto mode classifier does not know about the approval window, and its default
   Credential Exploration rule may block `search`, `fields`, `issue_tickets` or a redeem command. To
   allow them, add the five MCP tools (`mcp__plugin_1password-bridge_op__accounts`, `…__search`,
@@ -373,7 +368,8 @@ src/cli/                     op-bridge
 src/mask/                    needle generation and masking
 src/store/title.ts           session titles from the transcript
 src/board.ts                 the list of running commands
-src/session-files.ts         marker, last-seen and session.json
+src/session-files.ts         last-seen and session.json
+src/coexist/                 shared with bitwarden-bridge: registry, markers, masking with every bridge
 src/sdk-core-stub.ts         stands in for the SDK's WebAssembly core: the broker uses desktop authentication only
 src/*.ts                     protocol, references, classification, paths, lifetimes, window strings, version
 scripts/build.mjs            esbuild bundling

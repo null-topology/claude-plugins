@@ -163,7 +163,7 @@ describe('op-bridge redeem', () => {
       unsubscribe('net.client.socket', watch);
     }
     assert.deepEqual(result, { code: 0, stdout: VALUE, errors: [] });
-    assert.deepEqual(requests[0], { v: 3, op: 'redeem', ticket: TICKET, session: SESSION });
+    assert.deepEqual(requests[0], { v: 4, op: 'redeem', ticket: TICKET, session: SESSION });
     assert.deepEqual(events, ['received sent', 'stdout write', 'received', 'stdout written', 'delivered']);
   });
 

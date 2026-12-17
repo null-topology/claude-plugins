@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { postToolUseFailure } from '../../src/hooks/post-tool-use-failure.ts';
 import { createMaskBook } from '../../src/broker/masks.ts';
-import type { AskBroker } from '../../src/hooks/broker.ts';
+import { markTicket } from '../../src/coexist/markers.ts';
+import { markerPath } from '../../src/coexist/paths.ts';
+import type { AskMask, MaskAnswer } from '../../src/coexist/peer.ts';
+import { writeEntry } from '../../src/coexist/registry.ts';
 import { hookLogPath } from '../../src/hooks/log.ts';
 import { BrokerError, type BrokerErrorCode } from '../../src/mcp/broker-client.ts';
-import { maskedMarkerPath } from '../../src/paths.ts';
-import type { Response } from '../../src/protocol.ts';
-import { markTicket } from '../../src/session-files.ts';
-import { context, sandbox, SECRET, SESSION_ID } from './helpers.ts';
+import { BRIDGE_NAME } from '../../src/paths.ts';
+import { context, sandbox, SECRET, selfEntry, SESSION_ID } from './helpers.ts';
 
 const TICKET = 'tkt_aaaaaaaaaaaaaaaa';
 const HELD = 'tkt_bbbbbbbbbbbbbbbb';
@@ -26,26 +27,60 @@ function input(error: unknown, sessionId: unknown = SESSION_ID): Record<string, 
   return { hook_event_name: 'PostToolUseFailure', session_id: sessionId, tool_name: 'Bash', error };
 }
 
+function mark(sharedDir: string, ticket: string): void {
+  markTicket(sharedDir, SESSION_ID, BRIDGE_NAME, ticket);
+}
+
+function answering(answer: MaskAnswer): AskMask {
+  return async () => answer;
+}
+
+/** What socketAsk throws for a failure answer: an error carrying the answer's code. */
+function failure(code: string, message = 'failed'): Error {
+  return Object.assign(new Error(message), { code });
+}
+
 /** A broker answering `mask` from a real mask book holding `values` (ticket id to value), as the broker service does. */
-function maskingBroker(values: Record<string, string>): AskBroker {
+function maskingBroker(values: Record<string, string>): AskMask {
   const book = createMaskBook();
   let issuedAt = 0;
   for (const [ticket, value] of Object.entries(values)) book.arm(SESSION_ID, ticket, issuedAt++, value);
-  return async (req) => {
-    if (req.op !== 'mask') throw new Error(`unexpected op ${req.op}`);
-    const { known, changed, output } = book.apply(req.session, req.output);
-    return { ok: true, op: 'mask', known, changed, output: changed ? output : null, missing: [] };
+  return async (_peer, session, _tickets, output) => {
+    const { known, changed, output: masked } = book.apply(session, output);
+    return { known, changed, output: changed ? masked : null, missing: [] };
   };
 }
 
 describe('PostToolUseFailure', () => {
-  test('names the ticket whose value the failed output holds', async () => {
+  test('names the ticket whose value the failed output holds, asking only its own broker', async () => {
     const box = sandbox();
     try {
-      markTicket(box.stateDir, SESSION_ID, TICKET);
-      const ask: AskBroker = async () => ({ ok: true, op: 'mask', known: true, changed: true, output: `failed: <masked ticket=${TICKET}>`, missing: [] });
+      mark(box.sharedDir, TICKET);
+      const asked: unknown[] = [];
+      const ask: AskMask = async (peer, session, tickets, output) => {
+        asked.push({ peer, session, tickets, output });
+        return { known: true, changed: true, output: `failed: <masked ticket=${TICKET}>`, missing: [] };
+      };
       const out = await postToolUseFailure(context(box.stateDir, input(`failed: ${SECRET}`)), ask);
       assert.match(out?.hookSpecificOutput?.additionalContext ?? '', new RegExp(`unmasked value of ticket ${TICKET}`));
+      assert.deepEqual(asked, [{ peer: selfEntry(box.stateDir), session: SESSION_ID, tickets: [TICKET], output: `failed: ${SECRET}` }]);
+    } finally {
+      box.cleanup();
+    }
+  });
+
+  test("another bridge's marker alone: no warning, its own failure hook reports it", async () => {
+    const box = sandbox();
+    try {
+      writeEntry(box.sharedDir, SESSION_ID, { bridge: 'bitwarden-bridge', socket: '/s/b.sock', v: 1, ticket_prefix: 'bwt_' });
+      markTicket(box.sharedDir, SESSION_ID, 'bitwarden-bridge', 'bwt_aaaaaaaaaaaaaaaa');
+      let asked = 0;
+      const ask: AskMask = async () => {
+        asked++;
+        throw new Error('down');
+      };
+      assert.equal(await postToolUseFailure(context(box.stateDir, input(`failed: ${SECRET}`)), ask), undefined);
+      assert.equal(asked, 0);
     } finally {
       box.cleanup();
     }
@@ -54,9 +89,9 @@ describe('PostToolUseFailure', () => {
   test('a tool other than Bash is ignored: no broker request and no warning', async () => {
     const box = sandbox();
     try {
-      markTicket(box.stateDir, SESSION_ID, TICKET);
+      mark(box.sharedDir, TICKET);
       let asked = 0;
-      const ask: AskBroker = async () => {
+      const ask: AskMask = async () => {
         asked++;
         throw new BrokerError('unavailable', 'The 1password-bridge broker is not running.');
       };
@@ -73,16 +108,9 @@ describe('PostToolUseFailure', () => {
   test('names only the tickets whose labels the masking added, not a label the error already quoted', async () => {
     const box = sandbox();
     try {
-      markTicket(box.stateDir, SESSION_ID, TICKET);
-      markTicket(box.stateDir, SESSION_ID, HELD);
-      const ask: AskBroker = async () => ({
-        ok: true,
-        op: 'mask',
-        known: true,
-        changed: true,
-        output: `failed: <masked ticket=${HELD}> <masked ticket=${TICKET}>`,
-        missing: [],
-      });
+      mark(box.sharedDir, TICKET);
+      mark(box.sharedDir, HELD);
+      const ask = answering({ known: true, changed: true, output: `failed: <masked ticket=${HELD}> <masked ticket=${TICKET}>`, missing: [] });
       const out = await postToolUseFailure(context(box.stateDir, input(`failed: <masked ticket=${HELD}> ${SECRET}`)), ask);
       const text = out?.hookSpecificOutput?.additionalContext ?? '';
       assert.match(text, new RegExp(`unmasked value of ticket ${TICKET} \\(`));
@@ -95,7 +123,7 @@ describe('PostToolUseFailure', () => {
   test('names a ticket whose label the error already quoted when the masking found its value again', async () => {
     const box = sandbox();
     try {
-      markTicket(box.stateDir, SESSION_ID, HELD);
+      mark(box.sharedDir, HELD);
       const ask = maskingBroker({ [HELD]: SECRET });
       const out = await postToolUseFailure(context(box.stateDir, input(`failed: <masked ticket=${HELD}> ${SECRET}`)), ask);
       assert.match(out?.hookSpecificOutput?.additionalContext ?? '', new RegExp(`unmasked value of ticket ${HELD} \\(`));
@@ -107,8 +135,8 @@ describe('PostToolUseFailure', () => {
   test('names every ticket whose value the masking found, one whose label the error already quoted included', async () => {
     const box = sandbox();
     try {
-      markTicket(box.stateDir, SESSION_ID, HELD);
-      markTicket(box.stateDir, SESSION_ID, TICKET);
+      mark(box.sharedDir, HELD);
+      mark(box.sharedDir, TICKET);
       const ask = maskingBroker({ [HELD]: SECRET, [TICKET]: OTHER_SECRET });
       const error = `failed: <masked ticket=${HELD}> ${SECRET} ${OTHER_SECRET}`;
       const out = await postToolUseFailure(context(box.stateDir, input(error)), ask);
@@ -121,13 +149,17 @@ describe('PostToolUseFailure', () => {
   test('a broker error or a failure answer logs its code at step scan, never its message', async () => {
     const box = sandbox();
     try {
-      markTicket(box.stateDir, SESSION_ID, TICKET);
-      const asks: AskBroker[] = [
+      mark(box.sharedDir, TICKET);
+      const asks: AskMask[] = [
         async () => {
           throw new BrokerError('timeout', `broker timeout near ${SECRET}`);
         },
-        async () => ({ ok: false, code: 'displaced', message: `another broker took the socket near ${SECRET}` }),
-        async () => ({ ok: false, code: 'internal', message: 'The broker could not apply the masks' }),
+        async () => {
+          throw failure('displaced', `another broker took the socket near ${SECRET}`);
+        },
+        async () => {
+          throw failure('internal', 'The broker could not apply the masks');
+        },
       ];
       for (const ask of asks) {
         const out = await postToolUseFailure(context(box.stateDir, input(`failed: ${SECRET}`)), ask);
@@ -154,9 +186,9 @@ describe('PostToolUseFailure', () => {
   test('nothing when the output holds no value or there is no marker', async () => {
     const box = sandbox();
     try {
-      const clean: AskBroker = async () => ({ ok: true, op: 'mask', known: true, changed: false, output: null, missing: [] });
+      const clean = answering({ known: true, changed: false, output: null, missing: [] });
       assert.equal(await postToolUseFailure(context(box.stateDir, input('failed')), clean), undefined);
-      markTicket(box.stateDir, SESSION_ID, TICKET);
+      mark(box.sharedDir, TICKET);
       assert.equal(await postToolUseFailure(context(box.stateDir, input('failed')), clean), undefined);
     } finally {
       box.cleanup();
@@ -166,8 +198,8 @@ describe('PostToolUseFailure', () => {
   test('a warning that it may hold one when the broker cannot check', async () => {
     const box = sandbox();
     try {
-      markTicket(box.stateDir, SESSION_ID, TICKET);
-      const down: AskBroker = async () => {
+      mark(box.sharedDir, TICKET);
+      const down: AskMask = async () => {
         throw new Error('down');
       };
       const out = await postToolUseFailure(context(box.stateDir, input('failed')), down);
@@ -180,20 +212,22 @@ describe('PostToolUseFailure', () => {
   test('the same warning for every broker error, a displaced answer, a broker lacking a mask, and a change without a label', async () => {
     const box = sandbox();
     try {
-      markTicket(box.stateDir, SESSION_ID, TICKET);
+      mark(box.sharedDir, TICKET);
       const codes: readonly BrokerErrorCode[] = ['unavailable', 'untrusted', 'closed', 'timeout', 'protocol'];
-      const asks: [string, AskBroker][] = codes.map((code) => [
+      const asks: [string, AskMask][] = codes.map((code) => [
         code,
         async () => {
           throw new BrokerError(code, code);
         },
       ]);
-      const answers: [string, Response][] = [
-        ['displaced', { ok: false, code: 'displaced', message: 'another broker took the socket' }],
-        ['unknown', { ok: true, op: 'mask', known: false, changed: false, output: null, missing: [TICKET] }],
-        ['no label', { ok: true, op: 'mask', known: true, changed: true, output: 'failed: <masked>', missing: [] }],
-      ];
-      for (const [name, answer] of answers) asks.push([name, async () => answer]);
+      asks.push([
+        'displaced',
+        async () => {
+          throw failure('displaced');
+        },
+      ]);
+      asks.push(['unknown', answering({ known: false, changed: false, output: null, missing: [TICKET] })]);
+      asks.push(['no label', answering({ known: true, changed: true, output: 'failed: <masked>', missing: [] })]);
       for (const [name, ask] of asks) {
         const out = await postToolUseFailure(context(box.stateDir, input(`failed: ${SECRET}`)), ask);
         assert.match(out?.hookSpecificOutput?.additionalContext ?? '', MAY_HOLD, name);
@@ -206,11 +240,11 @@ describe('PostToolUseFailure', () => {
   test('the same warning, without asking the broker, when the marker cannot be read', async () => {
     const box = sandbox();
     try {
-      mkdirSync(maskedMarkerPath(box.stateDir, SESSION_ID), { recursive: true });
+      mkdirSync(markerPath(box.sharedDir, SESSION_ID, BRIDGE_NAME), { recursive: true });
       let asked = 0;
-      const ask: AskBroker = async () => {
+      const ask: AskMask = async () => {
         asked++;
-        return { ok: true, op: 'mask', known: true, changed: false, output: null, missing: [] };
+        return { known: true, changed: false, output: null, missing: [] };
       };
       const out = await postToolUseFailure(context(box.stateDir, input(`failed: ${SECRET}`)), ask);
       assert.match(out?.hookSpecificOutput?.additionalContext ?? '', MAY_HOLD);
@@ -223,9 +257,9 @@ describe('PostToolUseFailure', () => {
   test('nothing for a missing or non-string error, or an invalid session id', async () => {
     const box = sandbox();
     try {
-      markTicket(box.stateDir, SESSION_ID, TICKET);
+      mark(box.sharedDir, TICKET);
       let asked = 0;
-      const ask: AskBroker = async () => {
+      const ask: AskMask = async () => {
         asked++;
         throw new Error('down');
       };

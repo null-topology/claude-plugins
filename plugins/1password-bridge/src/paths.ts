@@ -62,10 +62,20 @@ export function boardDir(stateDir: string, id: string): string {
   return join(sessionDir(stateDir, id), 'board');
 }
 
-/** The marker the hooks and the exit trap check: ids of tickets whose value is masked. */
-export function maskedMarkerPath(stateDir: string, id: string): string {
+/**
+ * Where 1password-bridge 0.3.0 kept the session's marker. 0.4.0 keeps its
+ * marker in the shared directory of the secret bridges (src/coexist/) and
+ * only removes this one, at SessionStart.
+ */
+export function legacyMarkerPath(stateDir: string, id: string): string {
   return join(sessionDir(stateDir, id), 'masked');
 }
+
+/** This bridge's name in the shared directory of the secret bridges. */
+export const BRIDGE_NAME = '1password-bridge';
+
+/** The prefix of this bridge's ticket ids; the ticket pattern, the generator, the mask label and the tool texts derive from it. */
+export const TICKET_PREFIX = 'tkt_';
 
 /** Touched by every hook run except SessionEnd; the sweep keys on its mtime. */
 export function lastSeenPath(stateDir: string, id: string): string {

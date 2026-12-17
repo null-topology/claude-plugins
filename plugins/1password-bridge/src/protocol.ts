@@ -9,7 +9,8 @@
  */
 
 import type { Readable } from 'node:stream';
-import { isSessionId } from './paths.ts';
+import { ticketPattern } from './coexist/paths.ts';
+import { isSessionId, TICKET_PREFIX } from './paths.ts';
 import { PROTOCOL_VERSION } from './version.ts';
 
 export interface SessionRef {
@@ -42,7 +43,8 @@ export type Request =
     }
   // Continues on the same connection with the CLI's acknowledgements (Ack).
   | { v: typeof PROTOCOL_VERSION; op: 'redeem'; ticket: string; session: string }
-  // `tickets`: the ids in the session's `masked` marker; the broker must hold a mask for each of them.
+  // `tickets`: the ids in the bridge's marker file of the session (`masked/<bridge>` in the shared
+  // directory); the broker must hold a mask for each of them.
   // `output`: a Bash command's `tool_response`, or the error text of a failed one.
   | { v: typeof PROTOCOL_VERSION; op: 'mask'; session: string; tickets: string[]; output: unknown }
   | { v: typeof PROTOCOL_VERSION; op: 'release'; session: string; tickets: string[] }
@@ -52,16 +54,16 @@ export type Request =
 export const MAX_TICKETS = 5;
 
 /**
- * The longest `issue_tickets` reason (spec §5), in UTF-16 code units (`string.length`), as the
- * MCP tool counts it. The broker checks it too, so a client that skips the tool cannot pass more.
+ * The longest `issue_tickets` reason (spec §5), in UTF-16 code units (`string.length`). The
+ * broker checks it too, so a client that skips the tool cannot pass more.
  */
 export const MAX_REASON_LENGTH = 500;
 
-/** The shortest and the longest `search` query once trimmed, in UTF-16 code units, as the MCP tool counts. */
+/** The shortest and the longest `search` query once trimmed, in UTF-16 code units (`string.length`). */
 export const MIN_QUERY_LENGTH = 2;
 export const MAX_QUERY_LENGTH = 200;
 
-export const TICKET_ID_PATTERN = /^tkt_[a-z2-7]{16}$/;
+export const TICKET_ID_PATTERN = ticketPattern(TICKET_PREFIX);
 
 /** The CLI's acknowledgements after a `redeem` answer carrying a value. */
 export const ACKS = ['received', 'delivered', 'not_delivered'] as const;

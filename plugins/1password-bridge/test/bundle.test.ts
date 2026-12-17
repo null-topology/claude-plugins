@@ -11,22 +11,35 @@ import { describe, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
-import { withheldNote } from '../src/hooks/post-tool-use.ts';
-import { exitTrapLine, pathLine, stateDirLine } from '../src/hooks/session-start.ts';
+import { withheldNote } from '../src/coexist/chain.ts';
+import { markTicket as markShared } from '../src/coexist/markers.ts';
+import { markerPath, sharedDir, sharedSessionDir } from '../src/coexist/paths.ts';
+import { exitTrapLine, pathLine, sharedDirLine, stateDirLine } from '../src/hooks/session-start.ts';
 import { BrokerError, brokerSocketPath, request } from '../src/mcp/broker-client.ts';
 import { TOOL_NAMES } from '../src/mcp/tools.ts';
-import { sessionDir } from '../src/paths.ts';
+import { BRIDGE_NAME, sessionDir } from '../src/paths.ts';
 import type { Response } from '../src/protocol.ts';
-import { markTicket } from '../src/session-files.ts';
+import { touchLastSeen } from '../src/session-files.ts';
 import { PROTOCOL_VERSION, VERSION } from '../src/version.ts';
 import { sandbox, SECRET, SESSION_ID, type Sandbox } from './hooks/helpers.ts';
 
 const TICKET = 'tkt_aaaaaaaaaaaaaaaa';
+
+/** The shared directory the hook bundle computes from the sandbox HOME runHook gives it (no XDG_STATE_HOME). */
+function bundleShared(sb: Sandbox): string {
+  return sharedDir({ HOME: sb.root });
+}
+
+/** Marks TICKET for this bridge where the hook bundle looks. */
+function markTicket(sb: Sandbox): void {
+  markShared(bundleShared(sb), SESSION_ID, BRIDGE_NAME, TICKET);
+}
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = join(ROOT, 'dist');
@@ -290,7 +303,9 @@ function runHook(sb: Sandbox, input: string | object, env: Record<string, string
     input: typeof input === 'string' ? input : JSON.stringify(input),
     encoding: 'utf8',
     timeout: 10_000,
-    env: { PATH: process.env['PATH'] ?? '', HOME: sb.root, CLAUDE_PLUGIN_DATA: sb.stateDir, CLAUDE_PLUGIN_ROOT: ROOT, ...env },
+    // The hook gets this process's temporary directory, so a fallback socket path it computes is the
+    // one brokerSocketPath computes here.
+    env: { PATH: process.env['PATH'] ?? '', TMPDIR: tmpdir(), HOME: sb.root, CLAUDE_PLUGIN_DATA: sb.stateDir, CLAUDE_PLUGIN_ROOT: ROOT, ...env },
   });
   return { status: run.status, stdout: run.stdout, stderr: run.stderr };
 }
@@ -329,12 +344,17 @@ describe('dist/hook.js', () => {
     assert.ok(median < 150, `median ${median.toFixed(1)} ms`);
   });
 
-  test('SessionStart appends the state directory, PATH and exit-trap lines', (t) => {
+  test('SessionStart appends the state directory, shared directory, PATH and exit-trap lines, and registers the bridge', (t) => {
     const sb = scratch(t);
     const envFile = join(sb.root, 'claude-env.sh');
     const result = output(runHook(sb, { hook_event_name: 'SessionStart', session_id: SESSION_ID, source: 'startup' }, { CLAUDE_ENV_FILE: envFile }));
     assert.ok(existsSync(sessionDir(sb.stateDir, SESSION_ID)));
-    assert.equal(readFileSync(envFile, 'utf8'), [stateDirLine(sb.stateDir), pathLine(ROOT), exitTrapLine(ROOT), ''].join('\n'));
+    assert.equal(
+      readFileSync(envFile, 'utf8'),
+      [stateDirLine(sb.stateDir), sharedDirLine(bundleShared(sb)), pathLine(ROOT), exitTrapLine(ROOT), ''].join('\n'),
+    );
+    const entry = JSON.parse(readFileSync(join(sharedSessionDir(bundleShared(sb), SESSION_ID), 'bridges', `${BRIDGE_NAME}.json`), 'utf8')) as unknown;
+    assert.deepEqual(entry, { bridge: BRIDGE_NAME, socket: brokerSocketPath(sb.stateDir, {}), v: PROTOCOL_VERSION, ticket_prefix: 'tkt_' });
     // Diagnostics depend on what this machine has installed; their shape does not.
     if (result !== undefined) {
       assert.deepEqual(Object.keys(result).sort(), ['hookSpecificOutput', 'systemMessage']);
@@ -372,10 +392,10 @@ describe('dist/hook.js', () => {
   test('PostToolUse with a marker and no broker running withholds the output, naming the ticket', (t) => {
     const sb = scratch(t);
     assert.ok(brokerSocketPath(sb.stateDir, {}).startsWith(sb.stateDir), 'the socket the hook tries must live in the sandbox');
-    markTicket(sb.stateDir, SESSION_ID, TICKET);
+    markTicket(sb);
     const run = runHook(sb, postToolUse(`token=${SECRET}\n`));
     assert.equal(run.stdout.includes(SECRET), false);
-    const note = withheldNote([TICKET]);
+    const note = withheldNote([{ bridge: BRIDGE_NAME, reason: 'failed', tickets: [TICKET] }]);
     assert.deepEqual(output(run), {
       hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: { stdout: note, stderr: note, interrupted: false, isImage: false } },
     });
@@ -384,7 +404,7 @@ describe('dist/hook.js', () => {
   test('PostToolUseFailure with a marker and no broker running warns without repeating the error', (t) => {
     const sb = scratch(t);
     assert.ok(brokerSocketPath(sb.stateDir, {}).startsWith(sb.stateDir), 'the socket the hook tries must live in the sandbox');
-    markTicket(sb.stateDir, SESSION_ID, TICKET);
+    markTicket(sb);
     const run = runHook(sb, {
       hook_event_name: 'PostToolUseFailure',
       session_id: SESSION_ID,
@@ -400,7 +420,7 @@ describe('dist/hook.js', () => {
 
   test('PostToolUse and PostToolUseFailure of another tool exit 0 with no output, even with a marker and no broker', (t) => {
     const sb = scratch(t);
-    markTicket(sb.stateDir, SESSION_ID, TICKET);
+    markTicket(sb);
     const read = runHook(sb, {
       hook_event_name: 'PostToolUse',
       session_id: SESSION_ID,
@@ -419,13 +439,16 @@ describe('dist/hook.js', () => {
     assert.equal(output(failed), undefined);
   });
 
-  test('SessionEnd with no broker running removes the session directory', (t) => {
+  test("SessionEnd with no broker running removes the session directory and this bridge's shared files", (t) => {
     const sb = scratch(t);
-    markTicket(sb.stateDir, SESSION_ID, TICKET);
+    touchLastSeen(sb.stateDir, SESSION_ID, Date.now());
+    markTicket(sb);
     const dir = sessionDir(sb.stateDir, SESSION_ID);
     assert.ok(existsSync(dir));
+    assert.ok(existsSync(markerPath(bundleShared(sb), SESSION_ID, BRIDGE_NAME)));
     assert.equal(output(runHook(sb, { hook_event_name: 'SessionEnd', session_id: SESSION_ID, reason: 'clear' })), undefined);
     assert.equal(existsSync(dir), false);
+    assert.equal(existsSync(sharedSessionDir(bundleShared(sb), SESSION_ID)), false);
   });
 
   test('a Bash PreToolUse exits 0 with no output', (t) => {

@@ -1,14 +1,14 @@
 /**
- * The small per-session files the hooks, the broker and the exit trap share:
- * `last-seen` (its mtime is the session's last hook run), `session.json` (the
- * directory the session started in) and `masked` (ids of tickets whose value
- * is masked, one per line, never a value). Only the broker writes `masked`;
- * it exists only while it lists an id, so its existence is the check.
+ * The small per-session files the hooks and the broker share: `last-seen`
+ * (its mtime is the session's last hook run) and `session.json` (the
+ * directory the session started in, and the shared directory its hooks use).
+ * The masking markers live in the shared directory of the secret bridges
+ * (src/coexist/markers.ts).
  */
 
-import { mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { lastSeenPath, maskedMarkerPath, sessionDir, sessionInfoPath } from './paths.ts';
+import { mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { lastSeenPath, sessionDir, sessionInfoPath } from './paths.ts';
 
 function errCode(err: unknown): unknown {
   return err !== null && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
@@ -40,6 +40,11 @@ export function touchLastSeen(stateDir: string, id: string, now: number): void {
 export interface SessionInfo {
   /** The directory the session started in (the SessionStart payload's `cwd`). */
   cwd?: string;
+  /**
+   * The shared directory of the secret bridges the session's hooks compute (`sharedDir(env)`
+   * of their environment). One broker serves every session, so it marks there.
+   */
+  sharedDir?: string;
 }
 
 /** Records the session info in `session.json`, replacing it whole. */
@@ -47,41 +52,19 @@ export function writeSessionInfo(stateDir: string, id: string, info: SessionInfo
   writeAtomic(sessionInfoPath(stateDir, id), `${JSON.stringify(info)}\n`);
 }
 
-/** The recorded session info; empty when the file is missing or broken. */
+/** An absolute path in its normal form: no `.` or `..` part, no doubled or trailing separator. */
+function normalizedAbsolute(value: unknown): value is string {
+  return typeof value === 'string' && isAbsolute(value) && resolve(value) === value;
+}
+
+/** The recorded session info; empty when the file is missing or broken, without a shared directory that is not a normalized absolute path. */
 export function readSessionInfo(stateDir: string, id: string): SessionInfo {
   try {
     const parsed: unknown = JSON.parse(readFileSync(sessionInfoPath(stateDir, id), 'utf8'));
-    const cwd = parsed !== null && typeof parsed === 'object' ? (parsed as { cwd?: unknown }).cwd : undefined;
-    return typeof cwd === 'string' ? { cwd } : {};
+    if (parsed === null || typeof parsed !== 'object') return {};
+    const { cwd, sharedDir } = parsed as { cwd?: unknown; sharedDir?: unknown };
+    return { ...(typeof cwd === 'string' ? { cwd } : {}), ...(normalizedAbsolute(sharedDir) ? { sharedDir } : {}) };
   } catch {
     return {};
   }
-}
-
-/** The ticket ids in the session's marker; undefined when there is no marker. */
-export function readMarker(stateDir: string, id: string): string[] | undefined {
-  let text: string;
-  try {
-    text = readFileSync(maskedMarkerPath(stateDir, id), 'utf8');
-  } catch (err) {
-    if (errCode(err) === 'ENOENT') return undefined;
-    throw err;
-  }
-  return text.split('\n').filter((line) => line !== '');
-}
-
-/** Adds `ticket` to the marker, creating it; an id already listed changes nothing. */
-export function markTicket(stateDir: string, id: string, ticket: string): void {
-  const ids = readMarker(stateDir, id) ?? [];
-  if (!ids.includes(ticket)) writeAtomic(maskedMarkerPath(stateDir, id), `${[...ids, ticket].join('\n')}\n`);
-}
-
-/** Removes `tickets` from the marker, and the marker with its last id. */
-export function unmarkTickets(stateDir: string, id: string, tickets: readonly string[]): void {
-  const ids = readMarker(stateDir, id);
-  if (ids === undefined) return;
-  const left = ids.filter((t) => !tickets.includes(t));
-  if (left.length === ids.length) return;
-  if (left.length === 0) rmSync(maskedMarkerPath(stateDir, id), { force: true });
-  else writeAtomic(maskedMarkerPath(stateDir, id), `${left.join('\n')}\n`);
 }

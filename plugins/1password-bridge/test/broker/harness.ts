@@ -18,6 +18,8 @@ export const TOKEN_REF = 'op://Deploy/Deploy server/api token';
 
 export interface Harness {
   readonly stateDir: string;
+  /** The shared directory of the secret bridges the broker writes its marker to: `<stateDir>/shared`. */
+  readonly sharedDir: string;
   readonly account: FakeAccount;
   readonly options: BrokerOptions;
   readonly exits: number[];
@@ -32,6 +34,7 @@ export function harness(over: Partial<BrokerOptions> = {}): Harness {
   const options: BrokerOptions = {
     socketPath: join(stateDir, 'run', `broker-v${PROTOCOL_VERSION}.sock`),
     stateDir,
+    sharedDir: join(stateDir, 'shared'),
     connect: async () => account,
     dialog: { ask: () => Promise.reject(new Error('no window expected')), close() {} },
     idleMs: 60_000,
@@ -47,6 +50,7 @@ export function harness(over: Partial<BrokerOptions> = {}): Harness {
   let broker: Broker | null = null;
   return {
     stateDir,
+    sharedDir: options.sharedDir,
     account,
     options,
     exits,

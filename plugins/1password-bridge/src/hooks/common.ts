@@ -1,14 +1,16 @@
 /**
  * What every hook handler shares: the input it gets, the context it runs in,
- * the output it may return, and the marker check that keeps a hook of a
- * session without masks down to one read. Every hook run but SessionEnd also
- * touches `last-seen`, on which the SessionStart sweep keys, and prunes the
- * board before its handler starts (`keepSession` in `run.ts`).
+ * the output it may return, and the check of this bridge's marker in the
+ * shared directory of the secret bridges. Every hook run but SessionEnd also
+ * touches `last-seen`, on which the SessionStart sweep keys, refreshes this
+ * bridge's registry entry and prunes the board before its handler starts
+ * (`keepSession` in `run.ts`).
  */
 
-import { isSessionId, type Environment } from '../paths.ts';
+import { readMarker } from '../coexist/markers.ts';
+import type { BridgeEntry } from '../coexist/registry.ts';
+import { BRIDGE_NAME, isSessionId, type Environment } from '../paths.ts';
 import { TICKET_ID_PATTERN } from '../protocol.ts';
-import { readMarker } from '../session-files.ts';
 
 export type HookEventName = 'SessionStart' | 'PreToolUse' | 'PostToolUse' | 'PostToolUseFailure' | 'Stop' | 'SubagentStop' | 'SessionEnd';
 
@@ -20,6 +22,10 @@ export type HookInput = Readonly<Record<string, unknown>>;
 export interface HookContext {
   readonly input: HookInput;
   readonly stateDir: string;
+  /** The shared directory of the secret bridges (`sharedDir(env)`): registry entries and markers. */
+  readonly sharedDir: string;
+  /** This bridge's registry entry: its name, its broker's socket, its protocol version and ticket prefix. */
+  readonly self: BridgeEntry;
   /** `CLAUDE_PLUGIN_ROOT`, or '' when unset. */
   readonly pluginRoot: string;
   readonly env: Environment;
@@ -49,7 +55,7 @@ export function liveSessionId(input: HookInput): string | undefined {
   return typeof id === 'string' && isSessionId(id) ? id : undefined;
 }
 
-/** A session whose `masked` marker exists; `unreadable` when its ticket ids cannot be known. */
+/** A session where this bridge's marker exists; `unreadable` when its ticket ids cannot be known. */
 export interface MaskedSession {
   id: string;
   tickets: string[];
@@ -57,18 +63,18 @@ export interface MaskedSession {
 }
 
 /**
- * The session and the ticket ids in its `masked` marker, or undefined when
- * there is no marker. A marker that exists but cannot be read, holds no id,
- * or holds a line that is not a ticket id is `unreadable` with no tickets:
- * nobody can tell which values it covers, so the handlers withhold rather
- * than let the broker check coverage against an empty list (fail closed).
+ * The session and the ticket ids in this bridge's marker in the shared
+ * directory, or undefined when there is no marker. A marker that exists but
+ * cannot be read, holds no id, or holds a line that is not one of this
+ * bridge's ticket ids is `unreadable` with no tickets: nobody can tell which
+ * values it covers (fail closed). Other bridges' markers are theirs to report.
  */
 export function maskedSession(ctx: HookContext): MaskedSession | undefined {
   const id = liveSessionId(ctx.input);
   if (id === undefined) return undefined;
   let tickets: string[] | undefined;
   try {
-    tickets = readMarker(ctx.stateDir, id);
+    tickets = readMarker(ctx.sharedDir, id, BRIDGE_NAME);
   } catch {
     return { id, tickets: [], unreadable: true };
   }

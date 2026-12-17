@@ -28605,8 +28605,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 // src/version.ts
-var VERSION = "0.3.0";
-var PROTOCOL_VERSION = 3;
+var VERSION = "0.4.0";
+var PROTOCOL_VERSION = 4;
 
 // src/paths.ts
 var STATE_DIR_NAME = "1password-bridge";
@@ -28627,6 +28627,7 @@ function resolveStateDir(env2 = process.env) {
 function isSessionId(value) {
   return SESSION_ID_PATTERN.test(value);
 }
+var TICKET_PREFIX = "tkt_";
 function socketPath(stateDir2, uid, tmp, runtimeDir) {
   const name = `broker-v${PROTOCOL_VERSION}.sock`;
   const preferred = join(stateDir2, "run", name);
@@ -28787,12 +28788,22 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join as join2 } from "node:path";
 
+// src/coexist/paths.ts
+var TICKET_PREFIX_PATTERN = /^[a-z]{2,3}_$/;
+function checked(value, pattern, what) {
+  if (!pattern.test(value)) throw new TypeError(`Invalid ${what} ${JSON.stringify(value)}`);
+  return value;
+}
+function ticketPattern(prefix) {
+  return new RegExp(`^${checked(prefix, TICKET_PREFIX_PATTERN, "ticket prefix")}[a-z2-7]{16}$`);
+}
+
 // src/protocol.ts
 var MAX_TICKETS = 5;
 var MAX_REASON_LENGTH = 500;
 var MIN_QUERY_LENGTH = 2;
 var MAX_QUERY_LENGTH = 200;
-var TICKET_ID_PATTERN = /^tkt_[a-z2-7]{16}$/;
+var TICKET_ID_PATTERN = ticketPattern(TICKET_PREFIX);
 var FAILURE_CODES = [
   "denied",
   "no_dialog",
@@ -31010,15 +31021,15 @@ var INSTRUCTIONS = [
   "",
   "- When you do not know an item's exact vault or title, find it with search (titles only, no values, no approval window, though a cold account or a locked app may ask the user to authorize) instead of guessing a ref; add fields: true to match field and section titles, which is slower. A vault segment of Personal, Private or Employee names the personal vault only when no vault has that title and the account has exactly one vault 1Password reports as personal.",
   `- Find a field with fields (no values, no window). Then call issue_tickets with its ref and a concrete reason of at most ${MAX_REASON_LENGTH} characters. It returns ticket ids, never a value, and opens no window. A ticket belongs to the agent that issued it, is valid for 10 minutes and serves one use.`,
-  `- Use "$(op-bridge redeem <ticket>)" inside the command that needs the value, for example TOKEN="$(op-bridge redeem tkt_…)" && curl -H "Authorization: Bearer $TOKEN" …. The user approves that use in a window that shows the command. The value is printed once to the command's stdout, and the plugin stores it nowhere.`,
+  `- Use "$(op-bridge redeem <ticket>)" inside the command that needs the value, for example TOKEN="$(op-bridge redeem ${TICKET_PREFIX}…)" && curl -H "Authorization: Bearer $TOKEN" …. The user approves that use in a window that shows the command. The value is printed once to the command's stdout. The plugin writes it nowhere (no file, no log); the broker keeps it in memory only while a mask holds it, to mask it.`,
   "- Never echo, print, decode, encode or copy the value, and never write it to a file, a log or a message.",
   `- A command that contains "$(op-bridge redeem …)" cannot be matched by prefix allow rules, so it may need the user's approval in default mode, besides the redeem window.`,
   "- Do not hand ticket ids to other agents: their redeem is refused. A subagent issues its own tickets.",
   "- A redeem waits while another agent of this session is running a command, and fails with other_agent after 30 s; retry when that agent is done. A redeem that fails with expired, used, voided or unknown needs a new ticket.",
-  "- Secret values show as <masked ticket=tkt_…> in Bash output. A secret shorter than 8 characters is delivered but not masked.",
+  `- Secret values show as <masked ticket=${TICKET_PREFIX}…> in Bash output. A secret shorter than 8 characters is delivered but not masked.`,
   "- Output of other tools (Read, Grep, MCP tools, Monitor and others) is not masked: use a value only inside Bash commands, do not open a file that may hold a value with another tool, and do not watch a command whose output can contain a value.",
   "- Do not print a value in a command that runs in the background (run_in_background, or moved there by the timeout): its output is read later through another tool and is not masked.",
-  "- While a masked value exists in this session, a failed shell command normally ends with a line [exit N] and is reported as a success; read that line before treating a command as successful. A command that sets its own EXIT trap, uses exec, or whose shell is killed by a signal fails as usual, and its output is not masked.",
+  "- While a masked value exists in this session, a failed shell command normally ends with a line [exit N] and is reported as a success; read that line before treating a command as successful.",
   "- Do not set an EXIT trap (trap … EXIT) and do not use exec in a command that redeems a ticket.",
   "- When a mask gets in the way, call release with the ticket ids. A used ticket's mask is dropped at once, but a value delivered by several tickets stays masked until all of them are released. Release answers unmasked when at least one value the ticket held is no longer masked by any ticket (copies written earlier to files or logs then show it in plain text), mask_kept when every value it held stays masked under another ticket of this session.",
   "- If a warning says a value appeared unmasked, tell the user."
@@ -31049,12 +31060,19 @@ function liveAgent(id, type) {
 function brokerFailure(response) {
   return new ToolFailure(response.code, response.message);
 }
+var LINE_BREAKING = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+function escaped(text) {
+  return text.replace(LINE_BREAKING, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+function quoted(text) {
+  return escaped(JSON.stringify(text));
+}
 function ticketsText(r) {
   const f = r.field;
   const masking = f.masked ? "masked in Bash output as <masked ticket=…>" : f.short ? "a secret shorter than 8 characters: NOT masked" : "not a secret: NOT masked";
   const noun = r.tickets.length === 1 ? "ticket" : "tickets";
   return [
-    `Issued ${r.tickets.length} ${noun} for "${f.field}" (${f.type}, ${masking}) of item "${f.item}" in vault "${f.vault}", valid until ${r.expiresAt}, one use each:`,
+    `Issued ${r.tickets.length} ${noun} for ${quoted(f.field)} (${f.type}, ${masking}) of item ${quoted(f.item)} in vault ${quoted(f.vault)}, valid until ${r.expiresAt}, one use each:`,
     ...r.tickets.map((t) => `- ${t}`),
     `Redeem one inside the command that needs the value, for example TOKEN="$(op-bridge redeem ${r.tickets[0] ?? "<ticket>"})" && … The user approves each redeem in a window that shows the command. Masking follows the value fetched at approve.`
   ].join("\n");
@@ -31072,20 +31090,20 @@ function fieldPath(field) {
   return field.sectionId === void 0 || field.sectionId === "" ? field.id : `${field.sectionId}/${field.id}`;
 }
 function fieldLine(itemRef, field) {
-  const title = field.section === void 0 ? field.title : `${field.section} / ${field.title}`;
-  return `- ${title}: ${field.type}, ${field.masked ? "masked" : "not masked"}; ref ${itemRef}/${fieldPath(field)}`;
+  const title = field.section === void 0 ? quoted(field.title) : `${quoted(field.section)} / ${quoted(field.title)}`;
+  return `- ${title}: ${field.type}, ${field.masked ? "masked" : "not masked"}; ref ${escaped(`${itemRef}/${fieldPath(field)}`)}`;
 }
 function hitLine(hit) {
-  const q = JSON.stringify;
+  const q = quoted;
   const where = `item ${q(hit.item.title)} (${hit.item.category}) in vault ${q(hit.vault.title)}`;
   const itemRef = `op://${hit.vault.id}/${hit.item.id}`;
-  if (hit.field === void 0) return `- ${where}; ref ${itemRef}`;
+  if (hit.field === void 0) return `- ${where}; ref ${escaped(itemRef)}`;
   const section = hit.field.section === void 0 ? "" : ` in section ${q(hit.field.section)}`;
-  return `- field ${q(hit.field.title)}${section} of ${where}; ref ${itemRef}/${fieldPath(hit.field)}`;
+  return `- field ${q(hit.field.title)}${section} of ${where}; ref ${escaped(`${itemRef}/${fieldPath(hit.field)}`)}`;
 }
 function accountLine(account, warm) {
-  let line = `- ${account.label}: account ${account.id}, ${account.source === "op" ? "from op" : "configured"}`;
-  if (account.aliases.length > 0) line += `, also configured as ${account.aliases.join(", ")}`;
+  let line = `- ${quoted(account.label)}: account ${escaped(account.id)}, ${account.source === "op" ? "from op" : "configured"}`;
+  if (account.aliases.length > 0) line += `, also configured as ${account.aliases.map(quoted).join(", ")}`;
   if (warm.has(account.id)) line += "; warm";
   return line;
 }
@@ -31143,7 +31161,7 @@ function createTools(deps) {
     const response = await ask({ v: PROTOCOL_VERSION, op: "fields", account: account.id, ref: input2.ref });
     if (response.op !== "fields") throw new ToolFailure("internal", "The broker answered another operation");
     const lines = [
-      `Item "${response.item.title}" (${response.item.category}) in vault "${response.vault}". Values are not shown; pass a ref below to issue_tickets.`
+      `Item ${quoted(response.item.title)} (${response.item.category}) in vault ${quoted(response.vault)}. Values are not shown; pass a ref below to issue_tickets.`
     ];
     if (response.fields.length === 0) lines.push("The item has no fields.");
     const itemRef = response.vaultId === void 0 ? input2.ref : `op://${response.vaultId}/${parseItemRef(input2.ref).item}`;
@@ -31223,9 +31241,9 @@ function createTools(deps) {
       try {
         return { isError: false, text: await handler(args) };
       } catch (err) {
-        if (err instanceof ToolFailure) return { isError: true, text: `${err.code}: ${err.message}` };
-        if (err instanceof AccountError) return { isError: true, text: `account: ${err.message}` };
-        if (err instanceof BrokerError) return { isError: true, text: `broker_${err.code}: ${err.message}` };
+        if (err instanceof ToolFailure) return { isError: true, text: `${err.code}: ${escaped(err.message)}` };
+        if (err instanceof AccountError) return { isError: true, text: `account: ${escaped(err.message)}` };
+        if (err instanceof BrokerError) return { isError: true, text: `broker_${err.code}: ${escaped(err.message)}` };
         const kind = err instanceof Error ? err.name : typeof err;
         return { isError: true, text: `internal: the 1password-bridge server failed (${kind})` };
       }

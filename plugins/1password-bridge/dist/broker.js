@@ -298,11 +298,11 @@ var require_core = __commonJS({
     "use strict";
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -318,7 +318,7 @@ var require_core = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -505,11 +505,11 @@ var require_secrets = __commonJS({
     "use strict";
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -525,7 +525,7 @@ var require_secrets = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -635,11 +635,11 @@ var require_items_shares = __commonJS({
     "use strict";
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -655,7 +655,7 @@ var require_items_shares = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -753,11 +753,11 @@ var require_items_files = __commonJS({
     "use strict";
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -773,7 +773,7 @@ var require_items_files = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -892,11 +892,11 @@ var require_items = __commonJS({
     "use strict";
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -912,7 +912,7 @@ var require_items = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -1131,11 +1131,11 @@ var require_vaults = __commonJS({
     "use strict";
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -1151,7 +1151,7 @@ var require_vaults = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -1363,11 +1363,11 @@ var require_environments = __commonJS({
     "use strict";
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -1383,7 +1383,7 @@ var require_environments = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -1439,11 +1439,11 @@ var require_groups = __commonJS({
     "use strict";
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -1459,7 +1459,7 @@ var require_groups = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -1577,11 +1577,11 @@ var require_shared_lib_core = __commonJS({
     })();
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -1597,7 +1597,7 @@ var require_shared_lib_core = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -1728,11 +1728,11 @@ var require_client_builder = __commonJS({
     "use strict";
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -1748,7 +1748,7 @@ var require_client_builder = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -1805,11 +1805,11 @@ var require_sdk = __commonJS({
     };
     var __awaiter = exports && exports.__awaiter || function(thisArg, _arguments, P, generator) {
       function adopt(value) {
-        return value instanceof P ? value : new P(function(resolve2) {
-          resolve2(value);
+        return value instanceof P ? value : new P(function(resolve3) {
+          resolve3(value);
         });
       }
-      return new (P || (P = Promise))(function(resolve2, reject) {
+      return new (P || (P = Promise))(function(resolve3, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -1825,7 +1825,7 @@ var require_sdk = __commonJS({
           }
         }
         function step(result) {
-          result.done ? resolve2(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve3(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -1858,69 +1858,101 @@ var require_sdk = __commonJS({
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
-// src/paths.ts
+// src/coexist/paths.ts
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
+var SHARED_DIR_NAME = "claude-secret-bridges";
+var BRIDGE_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
+var TICKET_PREFIX_PATTERN = /^[a-z]{2,3}_$/;
+var SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+function sharedDir(env2 = process.env) {
+  const xdg = env2["XDG_STATE_HOME"];
+  if (xdg !== void 0 && isAbsolute(xdg)) return join(xdg, SHARED_DIR_NAME);
+  const home = env2["HOME"] !== void 0 && env2["HOME"] !== "" ? env2["HOME"] : homedir();
+  return join(home, ".local", "state", SHARED_DIR_NAME);
+}
+function checked(value, pattern, what) {
+  if (!pattern.test(value)) throw new TypeError(`Invalid ${what} ${JSON.stringify(value)}`);
+  return value;
+}
+function sharedSessionsDir(shared) {
+  return join(shared, "sessions");
+}
+function sharedSessionDir(shared, session) {
+  return join(sharedSessionsDir(shared), checked(session, SESSION_ID_PATTERN, "session id"));
+}
+function markerDir(shared, session) {
+  return join(sharedSessionDir(shared, session), "masked");
+}
+function markerPath(shared, session, bridge) {
+  return join(markerDir(shared, session), checked(bridge, BRIDGE_NAME_PATTERN, "bridge name"));
+}
+function ticketPattern(prefix) {
+  return new RegExp(`^${checked(prefix, TICKET_PREFIX_PATTERN, "ticket prefix")}[a-z2-7]{16}$`);
+}
+
+// src/paths.ts
+import { homedir as homedir2 } from "node:os";
+import { isAbsolute as isAbsolute2, join as join2, resolve } from "node:path";
 
 // src/version.ts
-var VERSION = "0.3.0";
-var PROTOCOL_VERSION = 3;
+var VERSION = "0.4.0";
+var PROTOCOL_VERSION = 4;
 
 // src/paths.ts
 var STATE_DIR_NAME = "1password-bridge";
 var MAX_SOCKET_PATH_BYTES = 100;
-var SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+var SESSION_ID_PATTERN2 = /^[A-Za-z0-9_-]{1,128}$/;
 function resolveStateDir(env2 = process.env) {
   const pluginData = env2.CLAUDE_PLUGIN_DATA;
   if (pluginData !== void 0 && pluginData !== "") {
     return resolve(pluginData);
   }
   const xdgState = env2.XDG_STATE_HOME;
-  if (xdgState !== void 0 && isAbsolute(xdgState)) {
-    return join(xdgState, STATE_DIR_NAME);
+  if (xdgState !== void 0 && isAbsolute2(xdgState)) {
+    return join2(xdgState, STATE_DIR_NAME);
   }
-  const home = env2.HOME !== void 0 && env2.HOME !== "" ? env2.HOME : homedir();
-  return join(home, ".local", "state", STATE_DIR_NAME);
+  const home = env2.HOME !== void 0 && env2.HOME !== "" ? env2.HOME : homedir2();
+  return join2(home, ".local", "state", STATE_DIR_NAME);
 }
 function isSessionId(value) {
-  return SESSION_ID_PATTERN.test(value);
+  return SESSION_ID_PATTERN2.test(value);
 }
 function sessionsDir(stateDir2) {
-  return join(stateDir2, "sessions");
+  return join2(stateDir2, "sessions");
 }
 function sessionDir(stateDir2, sessionId) {
   if (!isSessionId(sessionId)) {
     throw new TypeError(`Invalid session id ${JSON.stringify(sessionId)}`);
   }
-  return join(sessionsDir(stateDir2), sessionId);
+  return join2(sessionsDir(stateDir2), sessionId);
 }
 function boardDir(stateDir2, id) {
-  return join(sessionDir(stateDir2, id), "board");
+  return join2(sessionDir(stateDir2, id), "board");
 }
-function maskedMarkerPath(stateDir2, id) {
-  return join(sessionDir(stateDir2, id), "masked");
-}
+var BRIDGE_NAME = "1password-bridge";
+var TICKET_PREFIX = "tkt_";
 function sessionInfoPath(stateDir2, id) {
-  return join(sessionDir(stateDir2, id), "session.json");
+  return join2(sessionDir(stateDir2, id), "session.json");
 }
 function socketPath(stateDir2, uid, tmp, runtimeDir) {
   const name = `broker-v${PROTOCOL_VERSION}.sock`;
-  const preferred = join(stateDir2, "run", name);
+  const preferred = join2(stateDir2, "run", name);
   if (Buffer.byteLength(preferred) <= MAX_SOCKET_PATH_BYTES) {
     return preferred;
   }
-  if (runtimeDir !== void 0 && isAbsolute(runtimeDir)) {
-    const runtime = join(runtimeDir, STATE_DIR_NAME, name);
+  if (runtimeDir !== void 0 && isAbsolute2(runtimeDir)) {
+    const runtime = join2(runtimeDir, STATE_DIR_NAME, name);
     if (Buffer.byteLength(runtime) <= MAX_SOCKET_PATH_BYTES) {
       return runtime;
     }
   }
-  return join(tmp, `${STATE_DIR_NAME}-${uid}`, name);
+  return join2(tmp, `${STATE_DIR_NAME}-${uid}`, name);
 }
 
 // src/broker/dialog.ts
 import { spawn } from "node:child_process";
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 
 // src/strings.ts
 var SDK_INTEGRATION_SETTING = "Settings > Developer > Integrate with 1Password SDKs";
@@ -2027,9 +2059,9 @@ function shownText(text, field) {
     (c) => keep.includes(c) ? c : `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}}`
   );
 }
-var runCommand = (command, args, timeoutMs, signal) => new Promise((resolve2) => {
+var runCommand = (command, args, timeoutMs, signal) => new Promise((resolve3) => {
   if (signal?.aborted === true) {
-    resolve2({ kind: "error" });
+    resolve3({ kind: "error" });
     return;
   }
   let settled = false;
@@ -2040,7 +2072,7 @@ var runCommand = (command, args, timeoutMs, signal) => new Promise((resolve2) =>
     settled = true;
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
-    resolve2(result);
+    resolve3(result);
   };
   const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] });
   const timer = timeoutMs === void 0 ? void 0 : setTimeout(() => {
@@ -2082,7 +2114,7 @@ function zenityText(a) {
   return [rows.join("\n"), zenityEscape(a.reason), ...commands].join("\n\n");
 }
 async function askMac(run, pluginRoot2, a, signal) {
-  const script = join2(pluginRoot2, "dialog", "macos-window.js");
+  const script = join3(pluginRoot2, "dialog", "macos-window.js");
   const result = await run("osascript", ["-l", "JavaScript", script, JSON.stringify(a)], void 0, signal);
   if (result.kind === "exit" && result.code === 0) {
     const answer = result.stdout.trim();
@@ -2117,8 +2149,8 @@ function platformDialog(run, platform, pluginRoot2) {
       if (signal === void 0) return answer;
       let onAbort = () => {
       };
-      const cancelled = new Promise((resolve2) => {
-        onAbort = () => resolve2(settle("cancelled"));
+      const cancelled = new Promise((resolve3) => {
+        onAbort = () => resolve3(settle("cancelled"));
         signal.addEventListener("abort", onAbort, { once: true });
       });
       return Promise.race([answer, cancelled]).finally(() => signal.removeEventListener("abort", onAbort));
@@ -2235,58 +2267,29 @@ async function connectDesktop(account, load = loadSdk) {
 }
 
 // src/broker/service.ts
-import { appendFileSync, chmodSync, lstatSync, mkdirSync as mkdirSync2, statSync as statSync2, truncateSync, unlinkSync } from "node:fs";
+import { appendFileSync, chmodSync, lstatSync as lstatSync2, mkdirSync as mkdirSync3, rmSync as rmSync3, statSync as statSync3, truncateSync, unlinkSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { dirname as dirname2, join as join4 } from "node:path";
+import { dirname as dirname3, join as join5 } from "node:path";
 
 // src/board.ts
-import { readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, rmSync as rmSync2, statSync, utimesSync as utimesSync2 } from "node:fs";
-import { join as join3 } from "node:path";
+import { readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, statSync, utimesSync as utimesSync2 } from "node:fs";
+import { join as join4 } from "node:path";
 
 // src/session-files.ts
-import { mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-function errCode(err) {
-  return err !== null && typeof err === "object" ? err.code : void 0;
-}
-function writeAtomic(path, text) {
-  mkdirSync(dirname(path), { recursive: true, mode: 448 });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, text, { mode: 384 });
-  renameSync(tmp, path);
+import { mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute as isAbsolute3, resolve as resolve2 } from "node:path";
+function normalizedAbsolute(value) {
+  return typeof value === "string" && isAbsolute3(value) && resolve2(value) === value;
 }
 function readSessionInfo(stateDir2, id) {
   try {
     const parsed = JSON.parse(readFileSync(sessionInfoPath(stateDir2, id), "utf8"));
-    const cwd = parsed !== null && typeof parsed === "object" ? parsed.cwd : void 0;
-    return typeof cwd === "string" ? { cwd } : {};
+    if (parsed === null || typeof parsed !== "object") return {};
+    const { cwd, sharedDir: sharedDir2 } = parsed;
+    return { ...typeof cwd === "string" ? { cwd } : {}, ...normalizedAbsolute(sharedDir2) ? { sharedDir: sharedDir2 } : {} };
   } catch {
     return {};
   }
-}
-function readMarker(stateDir2, id) {
-  let text;
-  try {
-    text = readFileSync(maskedMarkerPath(stateDir2, id), "utf8");
-  } catch (err) {
-    if (errCode(err) === "ENOENT") return void 0;
-    throw err;
-  }
-  return text.split("\n").filter((line) => line !== "");
-}
-function markTicket(stateDir2, id, ticket) {
-  const ids2 = readMarker(stateDir2, id) ?? [];
-  if (!ids2.includes(ticket)) writeAtomic(maskedMarkerPath(stateDir2, id), `${[...ids2, ticket].join("\n")}
-`);
-}
-function unmarkTickets(stateDir2, id, tickets) {
-  const ids2 = readMarker(stateDir2, id);
-  if (ids2 === void 0) return;
-  const left = ids2.filter((t) => !tickets.includes(t));
-  if (left.length === ids2.length) return;
-  if (left.length === 0) rmSync(maskedMarkerPath(stateDir2, id), { force: true });
-  else writeAtomic(maskedMarkerPath(stateDir2, id), `${left.join("\n")}
-`);
 }
 
 // src/ticket-lifetime.ts
@@ -2296,7 +2299,7 @@ var TICKET_TTL_MS = 10 * 60 * 1e3;
 var STALE_GRACE_MS = 3e4;
 var MAX_SCAN_ATTEMPTS = 5;
 var BACKGROUND_PREFIX = "bg-";
-function errCode2(err) {
+function errCode(err) {
   return err !== null && typeof err === "object" ? err.code : void 0;
 }
 function parseEntry(text) {
@@ -2320,7 +2323,7 @@ function listNames(dir) {
   try {
     return readdirSync(dir).filter((name) => name.endsWith(".json"));
   } catch (err) {
-    if (errCode2(err) === "ENOENT") return [];
+    if (errCode(err) === "ENOENT") return [];
     throw err;
   }
 }
@@ -2336,12 +2339,12 @@ function list(stateDir2, session) {
     const pass = [];
     let vanished = false;
     for (const name of names) {
-      const path = join3(dir, name);
+      const path = join4(dir, name);
       let entry;
       try {
         entry = parseEntry(readFileSync2(path, "utf8"));
       } catch (err) {
-        if (errCode2(err) !== "ENOENT") throw err;
+        if (errCode(err) !== "ENOENT") throw err;
         vanished = true;
         continue;
       }
@@ -2372,7 +2375,7 @@ var MAX_TICKETS = 5;
 var MAX_REASON_LENGTH = 500;
 var MIN_QUERY_LENGTH = 2;
 var MAX_QUERY_LENGTH = 200;
-var TICKET_ID_PATTERN = /^tkt_[a-z2-7]{16}$/;
+var TICKET_ID_PATTERN = ticketPattern(TICKET_PREFIX);
 var ACKS = ["received", "delivered", "not_delivered"];
 var FAILURE_CODES = [
   "denied",
@@ -2412,7 +2415,7 @@ function encodeLine(message) {
 `;
 }
 function readLine(stream, maxBytes = MAX_LINE_BYTES) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     const chunks = [];
     let size = 0;
     const finish = (settle) => {
@@ -2428,7 +2431,7 @@ function readLine(stream, maxBytes = MAX_LINE_BYTES) {
       const end = bytes.indexOf(10);
       if (end >= 0 && size + end <= maxBytes) {
         chunks.push(bytes.subarray(0, end));
-        finish(() => resolve2(Buffer.concat(chunks).toString("utf8")));
+        finish(() => resolve3(Buffer.concat(chunks).toString("utf8")));
         return;
       }
       size += end >= 0 ? end : bytes.length;
@@ -2438,7 +2441,7 @@ function readLine(stream, maxBytes = MAX_LINE_BYTES) {
       }
       chunks.push(bytes);
     };
-    const onEnd = () => finish(() => resolve2(null));
+    const onEnd = () => finish(() => resolve3(null));
     stream.on("data", onData);
     stream.once("end", onEnd);
     stream.once("close", onEnd);
@@ -2454,9 +2457,9 @@ function lineReader(stream, maxBytes = MAX_LINE_BYTES) {
   let failure;
   let wake;
   const notify = () => {
-    const resolve2 = wake;
+    const resolve3 = wake;
     wake = void 0;
-    resolve2?.();
+    resolve3?.();
   };
   const tooLong = () => {
     failure = new FrameError(`No newline within ${max} bytes`);
@@ -2498,8 +2501,8 @@ function lineReader(stream, maxBytes = MAX_LINE_BYTES) {
         else if (line !== void 0) return line;
         if (failure !== void 0) throw failure;
         if (ended) return null;
-        await new Promise((resolve2) => {
-          wake = resolve2;
+        await new Promise((resolve3) => {
+          wake = resolve3;
         });
       }
     },
@@ -2716,6 +2719,48 @@ function parseAck(line) {
   return ACKS.includes(op) ? op : null;
 }
 
+// src/coexist/markers.ts
+import { lstatSync, readdirSync as readdirSync2, readFileSync as readFileSync3, rmdirSync, rmSync as rmSync2, statSync as statSync2 } from "node:fs";
+
+// src/coexist/files.ts
+import { mkdirSync as mkdirSync2, renameSync as renameSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname2 } from "node:path";
+function errCode2(err) {
+  return err !== null && typeof err === "object" ? err.code : void 0;
+}
+function writeAtomic2(path, text) {
+  mkdirSync2(dirname2(path), { recursive: true, mode: 448 });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync2(tmp, text, { mode: 384 });
+  renameSync3(tmp, path);
+}
+
+// src/coexist/markers.ts
+function readMarker(shared, session, bridge) {
+  let text;
+  try {
+    text = readFileSync3(markerPath(shared, session, bridge), "utf8");
+  } catch (err) {
+    if (errCode2(err) === "ENOENT") return void 0;
+    throw err;
+  }
+  return text.split("\n").filter((line) => line !== "");
+}
+function markTicket(shared, session, bridge, ticket) {
+  const ids2 = readMarker(shared, session, bridge) ?? [];
+  if (!ids2.includes(ticket)) writeAtomic2(markerPath(shared, session, bridge), `${[...ids2, ticket].join("\n")}
+`);
+}
+function unmarkTickets(shared, session, bridge, tickets) {
+  const ids2 = readMarker(shared, session, bridge);
+  if (ids2 === void 0) return;
+  const left = ids2.filter((t) => !tickets.includes(t));
+  if (left.length === ids2.length) return;
+  if (left.length === 0) rmSync2(markerPath(shared, session, bridge), { force: true });
+  else writeAtomic2(markerPath(shared, session, bridge), `${left.join("\n")}
+`);
+}
+
 // src/ref.ts
 var RefError = class extends Error {
   name = "RefError";
@@ -2815,14 +2860,14 @@ function attribute(entries, owner, ticket) {
   return { kind: "attributed", commands };
 }
 function sleep(clock, ms, signal) {
-  return new Promise((resolve2) => {
+  return new Promise((resolve3) => {
     const onAbort = () => {
       clock.clearTimeout(handle);
-      resolve2();
+      resolve3();
     };
     const handle = clock.setTimeout(() => {
       signal.removeEventListener("abort", onAbort);
-      resolve2();
+      resolve3();
     }, ms);
     signal.addEventListener("abort", onAbort, { once: true });
   });
@@ -2895,8 +2940,8 @@ function createPool(options) {
   };
   function enqueue(account, fn, isPing) {
     if (refusal !== void 0) return Promise.reject(new PoolError(refusal.code, refusal.message));
-    return new Promise((resolve2, reject) => {
-      queue.push({ account, fn, resolve: resolve2, reject, ping: isPing, queuedAt: clock.now() });
+    return new Promise((resolve3, reject) => {
+      queue.push({ account, fn, resolve: resolve3, reject, ping: isPing, queuedAt: clock.now() });
       pump();
       armWait();
     });
@@ -3474,8 +3519,8 @@ async function search(run, options) {
     pending.catch(() => {
     });
     let handle;
-    const timer = new Promise((resolve2) => {
-      handle = clock.setTimeout(() => resolve2(EXPIRED), remaining);
+    const timer = new Promise((resolve3) => {
+      handle = clock.setTimeout(() => resolve3(EXPIRED), remaining);
     });
     try {
       return await Promise.race([pending, timer]);
@@ -3526,7 +3571,7 @@ function scope(vaults, segment) {
 import { randomBytes } from "node:crypto";
 var BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 function newTicketId(random = randomBytes) {
-  let id = "tkt_";
+  let id = TICKET_PREFIX;
   for (const byte of random(16)) id += BASE32.charAt(byte & 31);
   return id;
 }
@@ -3676,7 +3721,7 @@ function errno(err) {
   return err !== null && typeof err === "object" ? err.code : void 0;
 }
 function probe(path, timeoutMs) {
-  return new Promise((resolve2) => {
+  return new Promise((resolve3) => {
     let done = false;
     const socket = connect(path);
     const finish = (answered) => {
@@ -3684,7 +3729,7 @@ function probe(path, timeoutMs) {
       done = true;
       clearTimeout(timer);
       socket.destroy();
-      resolve2(answered);
+      resolve3(answered);
     };
     const timer = setTimeout(() => finish(false), timeoutMs);
     socket.on("error", () => finish(false));
@@ -3698,8 +3743,8 @@ function probe(path, timeoutMs) {
   });
 }
 function prepareRunDir(dir) {
-  mkdirSync2(dir, { recursive: true, mode: 448 });
-  const st = lstatSync(dir);
+  mkdirSync3(dir, { recursive: true, mode: 448 });
+  const st = lstatSync2(dir);
   const uid = process.getuid?.();
   if (!st.isDirectory() || uid !== void 0 && st.uid !== uid) {
     throw new Error(`The socket directory ${dir} is not a directory owned by this user`);
@@ -3707,14 +3752,14 @@ function prepareRunDir(dir) {
   chmodSync(dir, 448);
 }
 function listen(server, path) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     const onError = (err) => {
       server.off("listening", onListening);
       reject(err);
     };
     const onListening = () => {
       server.off("error", onError);
-      resolve2();
+      resolve3();
     };
     server.once("error", onError);
     server.once("listening", onListening);
@@ -3728,13 +3773,13 @@ function idleWindowMs(value) {
   return (Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_IDLE_MINUTES) * 6e4;
 }
 function brokerLogPath(stateDir2) {
-  return join4(stateDir2, "log", "broker.log");
+  return join5(stateDir2, "log", "broker.log");
 }
 function openBrokerLog(stateDir2) {
   const path = brokerLogPath(stateDir2);
   try {
-    mkdirSync2(dirname2(path), { recursive: true, mode: 448 });
-    if (statSync2(path).size > MAX_BROKER_LOG_BYTES) truncateSync(path, 0);
+    mkdirSync3(dirname3(path), { recursive: true, mode: 448 });
+    if (statSync3(path).size > MAX_BROKER_LOG_BYTES) truncateSync(path, 0);
   } catch {
   }
   return (event, detail) => {
@@ -3790,7 +3835,7 @@ async function startBroker(options) {
     } catch {
     }
   };
-  prepareRunDir(dirname2(path));
+  prepareRunDir(dirname3(path));
   const alreadyServed = () => {
     log2("start", { result: "already-served" });
     options.exit(0);
@@ -3820,10 +3865,10 @@ async function startBroker(options) {
     }
   }
   chmodSync(path, 384);
-  const bound = statSync2(path);
+  const bound = statSync3(path);
   const owns = () => {
     try {
-      const now = statSync2(path);
+      const now = statSync3(path);
       return now.ino === bound.ino && now.dev === bound.dev;
     } catch {
       return false;
@@ -3843,8 +3888,16 @@ async function startBroker(options) {
   const book = createTicketBook(clock);
   const masks = createMaskBook();
   const seen = /* @__PURE__ */ new Map();
+  const markedIn = /* @__PURE__ */ new Map();
   function noteSession(id) {
     seen.set(id, clock.now());
+  }
+  function sessionShared(session) {
+    return readSessionInfo(options.stateDir, session).sharedDir ?? options.sharedDir;
+  }
+  function markerDirs(session) {
+    const dirs = markedIn.get(session);
+    return dirs === void 0 || dirs.size === 0 ? [sessionShared(session)] : [...dirs];
   }
   function finish(reason, code, closeServer) {
     if (exiting) return;
@@ -3885,6 +3938,7 @@ async function startBroker(options) {
       if (now - at <= forgetMs) continue;
       book.forget(id);
       masks.forget(id);
+      markedIn.delete(id);
       seen.delete(id);
     }
   }
@@ -3983,10 +4037,12 @@ async function startBroker(options) {
       if (released === "not_voided") results.push({ ticket: id, result: maskResult ?? "final" });
       else results.push({ ticket: id, result: released });
     }
-    try {
-      unmarkTickets(options.stateDir, req.session, unmark);
-    } catch {
-      log2("marker", { result: "unmark-failed" });
+    for (const dir of markerDirs(req.session)) {
+      try {
+        unmarkTickets(dir, req.session, BRIDGE_NAME, unmark);
+      } catch {
+        log2("marker", { result: "unmark-failed" });
+      }
     }
     return { ok: true, op: "release", results };
   }
@@ -4006,6 +4062,15 @@ async function startBroker(options) {
     book.forget(req.session);
     masks.forget(req.session);
     seen.delete(req.session);
+    const dirs = markedIn.get(req.session) ?? /* @__PURE__ */ new Set();
+    markedIn.delete(req.session);
+    for (const dir of dirs) {
+      try {
+        rmSync3(markerPath(dir, req.session, BRIDGE_NAME), { force: true });
+      } catch {
+        log2("marker", { result: "unmark-failed" });
+      }
+    }
     return { ok: true, op: "end_session" };
   }
   function brokerRefusal() {
@@ -4131,7 +4196,11 @@ async function startBroker(options) {
       const kind = classify({ fieldType: ticket.target.fieldType, attribute: ticket.attribute, notes: ticket.target.notes, value });
       if (kind.masked) {
         try {
-          markTicket(options.stateDir, ticket.session, ticket.id);
+          const dir = sessionShared(ticket.session);
+          const dirs = markedIn.get(ticket.session) ?? /* @__PURE__ */ new Set();
+          dirs.add(dir);
+          markedIn.set(ticket.session, dirs);
+          markTicket(dir, ticket.session, BRIDGE_NAME, ticket.id);
         } catch {
           book.giveBack(ticket);
           log2("marker", { result: "mark-failed" });
@@ -4313,6 +4382,7 @@ var pluginRoot = fileURLToPath(new URL("..", import.meta.url));
 startBroker({
   socketPath: socketPath(stateDir, process.getuid?.() ?? 0, tmpdir(), env["XDG_RUNTIME_DIR"]),
   stateDir,
+  sharedDir: sharedDir(env),
   connect: loggedConnect((account) => connectDesktop(account), log),
   dialog: platformDialog(runCommand, process.platform, pluginRoot),
   lang: env["OP_BRIDGE_LANGUAGE"],

@@ -20,7 +20,7 @@
  * the marker file or an error message.
  */
 
-import { appendFileSync, chmodSync, lstatSync, mkdirSync, statSync, truncateSync, unlinkSync } from 'node:fs';
+import { appendFileSync, chmodSync, lstatSync, mkdirSync, rmSync, statSync, truncateSync, unlinkSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { readBoard } from '../board.ts';
@@ -41,8 +41,11 @@ import {
   type Request,
   type Response,
 } from '../protocol.ts';
+import { markTicket, unmarkTickets } from '../coexist/markers.ts';
+import { markerPath } from '../coexist/paths.ts';
+import { BRIDGE_NAME } from '../paths.ts';
 import { parseFieldRef, parseItemRef, RefError } from '../ref.ts';
-import { markTicket, readSessionInfo, unmarkTickets } from '../session-files.ts';
+import { readSessionInfo } from '../session-files.ts';
 import { FORGET_SCAN_MS, SESSION_FORGET_MS } from '../session-lifetime.ts';
 import { PROTOCOL_VERSION } from '../version.ts';
 import { attributeWaiting, ATTRIBUTION_WAIT_MS, RECHECK_MS } from './attribution.ts';
@@ -71,8 +74,14 @@ export type LogDetail = Record<string, string | number | boolean>;
 
 export interface BrokerOptions {
   socketPath: string;
-  /** The plugin's state directory; the broker writes the sessions' `masked` markers there. */
+  /** The plugin's state directory: the board, `session.json` and the broker log. */
   stateDir: string;
+  /**
+   * The broker's own shared directory of the secret bridges (`sharedDir` of its environment). It
+   * marks a session in the shared directory the session's SessionStart recorded in `session.json`,
+   * and here only when none is recorded.
+   */
+  sharedDir: string;
   connect(account: string): Promise<AccountClient>;
   dialog: Dialog;
   /** The window language (`OP_BRIDGE_LANGUAGE`). */
@@ -332,9 +341,26 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
   const masks = createMaskBook();
   /** When each session last made a ticket or mask request. */
   const seen = new Map<string, number>();
+  /** Per session, every shared directory this broker wrote its marker in; kept and forgotten with the masks. */
+  const markedIn = new Map<string, Set<string>>();
 
   function noteSession(id: string): void {
     seen.set(id, clock.now());
+  }
+
+  /**
+   * The shared directory the session's hooks and exit trap use, as its SessionStart recorded it.
+   * One broker serves sessions whose XDG_STATE_HOME or HOME can differ, so its own directory is
+   * only the fallback, for a session that recorded none.
+   */
+  function sessionShared(session: string): string {
+    return readSessionInfo(options.stateDir, session).sharedDir ?? options.sharedDir;
+  }
+
+  /** Where the session's markers are: where this broker wrote them, else (a restart) where the session marks now. */
+  function markerDirs(session: string): string[] {
+    const dirs = markedIn.get(session);
+    return dirs === undefined || dirs.size === 0 ? [sessionShared(session)] : [...dirs];
   }
 
   function finish(reason: string, code: number, closeServer: boolean): void {
@@ -384,6 +410,7 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
       if (now - at <= forgetMs) continue;
       book.forget(id);
       masks.forget(id);
+      markedIn.delete(id);
       seen.delete(id);
     }
   }
@@ -500,10 +527,13 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
       else results.push({ ticket: id, result: released });
     }
     // Also for ids this broker never knew (a restart): the marker must not outlive the masks.
-    try {
-      unmarkTickets(options.stateDir, req.session, unmark);
-    } catch {
-      log('marker', { result: 'unmark-failed' });
+    // Each marker goes from the directory it was written in, also after the session recorded another.
+    for (const dir of markerDirs(req.session)) {
+      try {
+        unmarkTickets(dir, req.session, BRIDGE_NAME, unmark);
+      } catch {
+        log('marker', { result: 'unmark-failed' });
+      }
     }
     return { ok: true, op: 'release', results };
   }
@@ -529,6 +559,16 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
     book.forget(req.session);
     masks.forget(req.session);
     seen.delete(req.session);
+    // The session's SessionEnd removes the marker where its hooks look now; an earlier directory is the broker's to clear.
+    const dirs = markedIn.get(req.session) ?? new Set<string>();
+    markedIn.delete(req.session);
+    for (const dir of dirs) {
+      try {
+        rmSync(markerPath(dir, req.session, BRIDGE_NAME), { force: true });
+      } catch {
+        log('marker', { result: 'unmark-failed' });
+      }
+    }
     return { ok: true, op: 'end_session' };
   }
 
@@ -680,7 +720,12 @@ export async function startBroker(options: BrokerOptions): Promise<Broker | null
       const kind = classify({ fieldType: ticket.target.fieldType, attribute: ticket.attribute, notes: ticket.target.notes, value });
       if (kind.masked) {
         try {
-          markTicket(options.stateDir, ticket.session, ticket.id);
+          // Noted before the write, so release and end_session also clear a marker whose write half failed.
+          const dir = sessionShared(ticket.session);
+          const dirs = markedIn.get(ticket.session) ?? new Set<string>();
+          dirs.add(dir);
+          markedIn.set(ticket.session, dirs);
+          markTicket(dir, ticket.session, BRIDGE_NAME, ticket.id);
         } catch {
           book.giveBack(ticket);
           log('marker', { result: 'mark-failed' });

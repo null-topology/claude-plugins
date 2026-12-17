@@ -11,7 +11,7 @@ import { dirname, join as join2 } from "node:path";
 import { isAbsolute, join, resolve } from "node:path";
 
 // src/version.ts
-var PROTOCOL_VERSION = 3;
+var PROTOCOL_VERSION = 4;
 
 // src/paths.ts
 var STATE_DIR_NAME = "1password-bridge";
@@ -20,6 +20,7 @@ var SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 function isSessionId(value) {
   return SESSION_ID_PATTERN.test(value);
 }
+var TICKET_PREFIX = "tkt_";
 function socketPath(stateDir, uid, tmp, runtimeDir) {
   const name = `broker-v${PROTOCOL_VERSION}.sock`;
   const preferred = join(stateDir, "run", name);
@@ -35,8 +36,18 @@ function socketPath(stateDir, uid, tmp, runtimeDir) {
   return join(tmp, `${STATE_DIR_NAME}-${uid}`, name);
 }
 
+// src/coexist/paths.ts
+var TICKET_PREFIX_PATTERN = /^[a-z]{2,3}_$/;
+function checked(value, pattern, what) {
+  if (!pattern.test(value)) throw new TypeError(`Invalid ${what} ${JSON.stringify(value)}`);
+  return value;
+}
+function ticketPattern(prefix) {
+  return new RegExp(`^${checked(prefix, TICKET_PREFIX_PATTERN, "ticket prefix")}[a-z2-7]{16}$`);
+}
+
 // src/protocol.ts
-var TICKET_ID_PATTERN = /^tkt_[a-z2-7]{16}$/;
+var TICKET_ID_PATTERN = ticketPattern(TICKET_PREFIX);
 var FAILURE_CODES = [
   "denied",
   "no_dialog",

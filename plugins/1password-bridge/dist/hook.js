@@ -1,5 +1,5 @@
 // src/board.ts
-import { readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, rmSync as rmSync2, statSync, utimesSync as utimesSync2 } from "node:fs";
+import { readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, statSync, utimesSync as utimesSync2 } from "node:fs";
 import { join as join2 } from "node:path";
 import { performance } from "node:perf_hooks";
 
@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 // src/version.ts
-var PROTOCOL_VERSION = 3;
+var PROTOCOL_VERSION = 4;
 
 // src/paths.ts
 var STATE_DIR_NAME = "1password-bridge";
@@ -41,9 +41,11 @@ function sessionDir(stateDir, sessionId) {
 function boardDir(stateDir, id) {
   return join(sessionDir(stateDir, id), "board");
 }
-function maskedMarkerPath(stateDir, id) {
+function legacyMarkerPath(stateDir, id) {
   return join(sessionDir(stateDir, id), "masked");
 }
+var BRIDGE_NAME = "1password-bridge";
+var TICKET_PREFIX = "tkt_";
 function lastSeenPath(stateDir, id) {
   return join(sessionDir(stateDir, id), "last-seen");
 }
@@ -66,8 +68,8 @@ function socketPath(stateDir, uid, tmp, runtimeDir) {
 }
 
 // src/session-files.ts
-import { mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute as isAbsolute2, resolve as resolve2 } from "node:path";
 function errCode(err) {
   return err !== null && typeof err === "object" ? err.code : void 0;
 }
@@ -93,15 +95,18 @@ function writeSessionInfo(stateDir, id, info) {
   writeAtomic(sessionInfoPath(stateDir, id), `${JSON.stringify(info)}
 `);
 }
-function readMarker(stateDir, id) {
-  let text;
+function normalizedAbsolute(value) {
+  return typeof value === "string" && isAbsolute2(value) && resolve2(value) === value;
+}
+function readSessionInfo(stateDir, id) {
   try {
-    text = readFileSync(maskedMarkerPath(stateDir, id), "utf8");
-  } catch (err) {
-    if (errCode(err) === "ENOENT") return void 0;
-    throw err;
+    const parsed = JSON.parse(readFileSync(sessionInfoPath(stateDir, id), "utf8"));
+    if (parsed === null || typeof parsed !== "object") return {};
+    const { cwd, sharedDir: sharedDir2 } = parsed;
+    return { ...typeof cwd === "string" ? { cwd } : {}, ...normalizedAbsolute(sharedDir2) ? { sharedDir: sharedDir2 } : {} };
+  } catch {
+    return {};
   }
-  return text.split("\n").filter((line) => line !== "");
 }
 
 // src/ticket-lifetime.ts
@@ -140,7 +145,7 @@ function writeEntry(stateDir, session, entry) {
 }
 function removeEntry(stateDir, session, toolUseId) {
   if (!isForegroundId(toolUseId)) return;
-  rmSync2(join2(boardDir(stateDir, session), `${toolUseId}.json`), { force: true });
+  rmSync(join2(boardDir(stateDir, session), `${toolUseId}.json`), { force: true });
 }
 function moveToBackground(stateDir, session, toolUseId, taskId, now = Date.now()) {
   if (!isForegroundId(toolUseId) || !isTaskId(taskId)) return;
@@ -216,12 +221,12 @@ function stale(entry, now) {
 }
 function pruneStale(stateDir, session, now) {
   for (const { path, taskId, entry } of list(stateDir, session)) {
-    if (taskId === void 0 && (entry === void 0 || stale(entry, now))) rmSync2(path, { force: true });
+    if (taskId === void 0 && (entry === void 0 || stale(entry, now))) rmSync(path, { force: true });
   }
 }
 function pruneForeground(stateDir, session, agentId) {
   for (const { path, taskId, entry } of list(stateDir, session)) {
-    if (taskId === void 0 && entry?.agent_id === agentId) rmSync2(path, { force: true });
+    if (taskId === void 0 && entry?.agent_id === agentId) rmSync(path, { force: true });
   }
 }
 function pruneBackground(stateDir, session, live, hookStart = performance.timeOrigin) {
@@ -229,12 +234,121 @@ function pruneBackground(stateDir, session, live, hookStart = performance.timeOr
   for (const { path, taskId } of list(stateDir, session)) {
     if (taskId === void 0 || live.has(taskId)) continue;
     const movedAt = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
-    if (movedAt !== void 0 && movedAt < movedBefore) rmSync2(path, { force: true });
+    if (movedAt !== void 0 && movedAt < movedBefore) rmSync(path, { force: true });
   }
 }
 
+// src/coexist/paths.ts
+import { homedir as homedir2 } from "node:os";
+import { isAbsolute as isAbsolute3, join as join3 } from "node:path";
+var SHARED_DIR_NAME = "claude-secret-bridges";
+var BRIDGE_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
+var TICKET_PREFIX_PATTERN = /^[a-z]{2,3}_$/;
+var SESSION_ID_PATTERN2 = /^[A-Za-z0-9_-]{1,128}$/;
+function sharedDir(env = process.env) {
+  const xdg = env["XDG_STATE_HOME"];
+  if (xdg !== void 0 && isAbsolute3(xdg)) return join3(xdg, SHARED_DIR_NAME);
+  const home = env["HOME"] !== void 0 && env["HOME"] !== "" ? env["HOME"] : homedir2();
+  return join3(home, ".local", "state", SHARED_DIR_NAME);
+}
+function checked(value, pattern, what) {
+  if (!pattern.test(value)) throw new TypeError(`Invalid ${what} ${JSON.stringify(value)}`);
+  return value;
+}
+function sharedSessionsDir(shared) {
+  return join3(shared, "sessions");
+}
+function sharedSessionDir(shared, session) {
+  return join3(sharedSessionsDir(shared), checked(session, SESSION_ID_PATTERN2, "session id"));
+}
+function isSharedSessionId(value) {
+  return SESSION_ID_PATTERN2.test(value);
+}
+function registryDir(shared, session) {
+  return join3(sharedSessionDir(shared, session), "bridges");
+}
+function registryPath(shared, session, bridge) {
+  return join3(registryDir(shared, session), `${checked(bridge, BRIDGE_NAME_PATTERN, "bridge name")}.json`);
+}
+function markerDir(shared, session) {
+  return join3(sharedSessionDir(shared, session), "masked");
+}
+function markerPath(shared, session, bridge) {
+  return join3(markerDir(shared, session), checked(bridge, BRIDGE_NAME_PATTERN, "bridge name"));
+}
+function ticketPattern(prefix) {
+  return new RegExp(`^${checked(prefix, TICKET_PREFIX_PATTERN, "ticket prefix")}[a-z2-7]{16}$`);
+}
+
+// src/coexist/registry.ts
+import { readFileSync as readFileSync3, rmSync as rmSync2, utimesSync as utimesSync3 } from "node:fs";
+import { isAbsolute as isAbsolute4 } from "node:path";
+
+// src/coexist/files.ts
+import { mkdirSync as mkdirSync2, renameSync as renameSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname2 } from "node:path";
+function errCode3(err) {
+  return err !== null && typeof err === "object" ? err.code : void 0;
+}
+function writeAtomic2(path, text) {
+  mkdirSync2(dirname2(path), { recursive: true, mode: 448 });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync2(tmp, text, { mode: 384 });
+  renameSync3(tmp, path);
+}
+
+// src/coexist/registry.ts
+var KEYS = ["bridge", "socket", "v", "ticket_prefix"];
+function validEntry(value, bridge) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const o = value;
+  const keys = Object.keys(o);
+  if (keys.length !== KEYS.length || !KEYS.every((k) => keys.includes(k))) return false;
+  return o["bridge"] === bridge && BRIDGE_NAME_PATTERN.test(bridge) && typeof o["socket"] === "string" && isAbsolute4(o["socket"]) && Number.isInteger(o["v"]) && o["v"] >= 1 && o["v"] <= 1e3 && typeof o["ticket_prefix"] === "string" && TICKET_PREFIX_PATTERN.test(o["ticket_prefix"]);
+}
+function writeEntry2(shared, session, entry) {
+  const name = entry.bridge;
+  const given = entry;
+  if (!validEntry(given, name)) throw new TypeError(`Invalid registry entry for ${JSON.stringify(name)}`);
+  const plain = { bridge: entry.bridge, socket: entry.socket, v: entry.v, ticket_prefix: entry.ticket_prefix };
+  writeAtomic2(registryPath(shared, session, entry.bridge), `${JSON.stringify(plain)}
+`);
+}
+function readEntry(shared, session, bridge) {
+  let text;
+  try {
+    text = readFileSync3(registryPath(shared, session, bridge), "utf8");
+  } catch (err) {
+    if (errCode3(err) === "ENOENT") return void 0;
+    throw err;
+  }
+  try {
+    const parsed = JSON.parse(text);
+    return validEntry(parsed, bridge) ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function touchEntry(shared, session, bridge, now) {
+  const time = new Date(now);
+  try {
+    utimesSync3(registryPath(shared, session, bridge), time, time);
+  } catch (err) {
+    if (errCode3(err) !== "ENOENT") throw err;
+  }
+}
+function removeEntry2(shared, session, bridge) {
+  rmSync2(registryPath(shared, session, bridge), { force: true });
+}
+
+// src/mcp/broker-client.ts
+import { lstatSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname as dirname3, join as join4 } from "node:path";
+
 // src/protocol.ts
-var TICKET_ID_PATTERN = /^tkt_[a-z2-7]{16}$/;
+var TICKET_ID_PATTERN = ticketPattern(TICKET_PREFIX);
 var FAILURE_CODES = [
   "denied",
   "no_dialog",
@@ -273,7 +387,7 @@ function encodeLine(message) {
 `;
 }
 function readLine(stream, maxBytes = MAX_LINE_BYTES) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     const chunks = [];
     let size = 0;
     const finish = (settle) => {
@@ -289,7 +403,7 @@ function readLine(stream, maxBytes = MAX_LINE_BYTES) {
       const end = bytes.indexOf(10);
       if (end >= 0 && size + end <= maxBytes) {
         chunks.push(bytes.subarray(0, end));
-        finish(() => resolve2(Buffer.concat(chunks).toString("utf8")));
+        finish(() => resolve3(Buffer.concat(chunks).toString("utf8")));
         return;
       }
       size += end >= 0 ? end : bytes.length;
@@ -299,7 +413,7 @@ function readLine(stream, maxBytes = MAX_LINE_BYTES) {
       }
       chunks.push(bytes);
     };
-    const onEnd = () => finish(() => resolve2(null));
+    const onEnd = () => finish(() => resolve3(null));
     stream.on("data", onData);
     stream.once("end", onEnd);
     stream.once("close", onEnd);
@@ -435,6 +549,183 @@ function parseResponse(line, op) {
   }
 }
 
+// src/mcp/broker-client.ts
+var BrokerError = class extends Error {
+  code;
+  constructor(code, message) {
+    super(message);
+    this.name = "BrokerError";
+    this.code = code;
+  }
+};
+function brokerSocketPath(stateDir, env = process.env) {
+  return socketPath(stateDir, process.getuid?.() ?? 0, tmpdir(), env["XDG_RUNTIME_DIR"]);
+}
+function errorCode(err) {
+  return err !== null && typeof err === "object" ? err.code : void 0;
+}
+function untrusted(path, reason) {
+  return new BrokerError("untrusted", `Refusing to connect to the 1password-bridge broker socket ${path}: ${reason}.`);
+}
+function lstatIfPresent(lstat, path) {
+  try {
+    return lstat(path);
+  } catch (err) {
+    if (errorCode(err) === "ENOENT") return void 0;
+    throw err;
+  }
+}
+function checkSocket(path, uid, lstat) {
+  const dir = lstatIfPresent(lstat, dirname3(path));
+  if (dir === void 0) return "absent";
+  if (dir.isSymbolicLink()) throw untrusted(path, "its directory is a symbolic link");
+  if (!dir.isDirectory()) throw untrusted(path, "its directory is not a directory");
+  if (dir.uid !== uid) throw untrusted(path, "its directory is owned by another user");
+  if ((dir.mode & 63) !== 0) throw untrusted(path, "its directory is open to other users");
+  const socket = lstatIfPresent(lstat, path);
+  if (socket === void 0) return "absent";
+  if (!socket.isSocket()) throw untrusted(path, "it is not a socket");
+  if (socket.uid !== uid) throw untrusted(path, "the socket is owned by another user");
+  return "present";
+}
+async function connectOnce(path, lstat) {
+  const uid = process.getuid?.();
+  if (uid !== void 0 && checkSocket(path, uid, lstat) === "absent") {
+    throw Object.assign(new Error(`${path} does not exist`), { code: "ENOENT" });
+  }
+  return new Promise((resolve3, reject) => {
+    const socket = connect(path);
+    socket.once("connect", () => {
+      socket.off("error", reject);
+      resolve3(socket);
+    });
+    socket.once("error", reject);
+  });
+}
+function notRunning(err) {
+  const code = errorCode(err);
+  const why = typeof code === "string" ? ` (${code})` : "";
+  return new BrokerError("unavailable", `The 1password-bridge broker is not reachable${why}.`);
+}
+async function connectSocket(path, lstat = lstatSync) {
+  try {
+    return await connectOnce(path, lstat);
+  } catch (err) {
+    if (err instanceof BrokerError) throw err;
+    throw notRunning(err);
+  }
+}
+async function exchange(socket, req, timeoutMs, maxBytes = MAX_LINE_BYTES) {
+  socket.on("error", () => {
+  });
+  let timer;
+  try {
+    socket.write(encodeLine(req));
+    const reading = readLine(socket, maxBytes);
+    const line = timeoutMs === void 0 ? await reading : await Promise.race([
+      reading,
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new BrokerError("timeout", `The 1password-bridge broker did not answer within ${timeoutMs} ms.`)), timeoutMs);
+      })
+    ]);
+    if (line === null) return null;
+    const response = parseResponse(line, req.op);
+    if (response === null) throw new BrokerError("protocol", "The 1password-bridge broker sent an answer this server does not understand.");
+    return response;
+  } catch (err) {
+    if (err instanceof BrokerError) throw err;
+    throw new BrokerError("protocol", "The 1password-bridge broker sent an answer this server does not understand.");
+  } finally {
+    if (timer !== void 0) clearTimeout(timer);
+    socket.destroy();
+  }
+}
+async function requestRunning(req, options) {
+  const socket = await connectSocket(brokerSocketPath(options.stateDir, options.env), options.lstat);
+  const response = await exchange(socket, req, options.timeoutMs, options.maxBytes);
+  if (response === null) throw new BrokerError("closed", "The 1password-bridge broker closed the connection without an answer.");
+  return response;
+}
+
+// src/coexist/markers.ts
+import { lstatSync as lstatSync2, readdirSync as readdirSync2, readFileSync as readFileSync4, rmdirSync, rmSync as rmSync3, statSync as statSync2 } from "node:fs";
+import { join as join5 } from "node:path";
+function readMarker(shared, session, bridge) {
+  let text;
+  try {
+    text = readFileSync4(markerPath(shared, session, bridge), "utf8");
+  } catch (err) {
+    if (errCode3(err) === "ENOENT") return void 0;
+    throw err;
+  }
+  return text.split("\n").filter((line) => line !== "");
+}
+function listMarkers(shared, session) {
+  let names;
+  try {
+    names = readdirSync2(markerDir(shared, session));
+  } catch (err) {
+    if (errCode3(err) === "ENOENT") return [];
+    throw err;
+  }
+  return names.filter((n) => BRIDGE_NAME_PATTERN.test(n)).sort();
+}
+function removeIfEmpty(dir) {
+  try {
+    rmdirSync(dir);
+  } catch (err) {
+    const code = errCode3(err);
+    if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") throw err;
+  }
+}
+function removeBridgeFiles(shared, session, bridge) {
+  removeEntry2(shared, session, bridge);
+  rmSync3(markerPath(shared, session, bridge), { force: true });
+  removeIfEmpty(markerDir(shared, session));
+  removeIfEmpty(registryDir(shared, session));
+  removeIfEmpty(sharedSessionDir(shared, session));
+}
+function newestMtime(dir) {
+  let newest = lstatSync2(dir).mtimeMs;
+  for (const sub of ["bridges", "masked"]) {
+    let names;
+    try {
+      names = readdirSync2(join5(dir, sub));
+    } catch (err) {
+      if (errCode3(err) === "ENOENT") continue;
+      throw err;
+    }
+    for (const n of names) {
+      try {
+        newest = Math.max(newest, statSync2(join5(dir, sub, n)).mtimeMs);
+      } catch (err) {
+        if (errCode3(err) !== "ENOENT") throw err;
+      }
+    }
+  }
+  return newest;
+}
+function sweepShared(shared, keep, now, maxAgeMs, onError) {
+  let names;
+  try {
+    names = readdirSync2(sharedSessionsDir(shared));
+  } catch (err) {
+    if (errCode3(err) === "ENOENT") return;
+    onError(err);
+    return;
+  }
+  for (const name of names) {
+    if (name === keep || !isSharedSessionId(name)) continue;
+    const dir = sharedSessionDir(shared, name);
+    try {
+      if (!lstatSync2(dir).isDirectory()) continue;
+      if (now - newestMtime(dir) > maxAgeMs) rmSync3(dir, { recursive: true, force: true });
+    } catch (err) {
+      onError(err);
+    }
+  }
+}
+
 // src/hooks/common.ts
 var HOOK_EVENTS = ["SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop", "SessionEnd"];
 function isPlainObject(v) {
@@ -451,7 +742,7 @@ function maskedSession(ctx) {
   if (id === void 0) return void 0;
   let tickets;
   try {
-    tickets = readMarker(ctx.stateDir, id);
+    tickets = readMarker(ctx.sharedDir, id, BRIDGE_NAME);
   } catch {
     return { id, tickets: [], unreadable: true };
   }
@@ -461,8 +752,8 @@ function maskedSession(ctx) {
 }
 
 // src/hooks/log.ts
-import { appendFileSync, chmodSync, mkdirSync as mkdirSync2, statSync as statSync2, truncateSync } from "node:fs";
-import { join as join3 } from "node:path";
+import { appendFileSync, chmodSync, mkdirSync as mkdirSync3, statSync as statSync3, truncateSync } from "node:fs";
+import { join as join6 } from "node:path";
 var MAX_HOOK_LOG_BYTES = 1024 * 1024;
 var ERROR_CODE = /^[A-Z][A-Z0-9_]{0,31}$/;
 var ERROR_NAME = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
@@ -470,9 +761,9 @@ var STEP = /^[a-z][a-z-]{0,31}$/;
 var BROKER_ERROR_CODES = { unavailable: true, untrusted: true, closed: true, timeout: true, protocol: true };
 var BROKER_CODES = /* @__PURE__ */ new Set([...Object.keys(BROKER_ERROR_CODES), ...FAILURE_CODES]);
 function hookLogPath(stateDir) {
-  return join3(stateDir, "log", "hook.log");
+  return join6(stateDir, "log", "hook.log");
 }
-function errorCode(err) {
+function errorCode2(err) {
   if (err !== null && typeof err === "object") {
     const code = err.code;
     if (typeof code === "string" && ERROR_CODE.test(code)) return code;
@@ -488,12 +779,12 @@ function logHookError(stateDir, event, step, err, now = /* @__PURE__ */ new Date
       at: now.toISOString(),
       event: HOOK_EVENTS.includes(event) ? event : "unknown",
       step: STEP.test(step) ? step : "unknown",
-      code: errorCode(err)
+      code: errorCode2(err)
     };
     const path = hookLogPath(stateDir);
-    mkdirSync2(join3(stateDir, "log"), { recursive: true, mode: 448 });
+    mkdirSync3(join6(stateDir, "log"), { recursive: true, mode: 448 });
     try {
-      if (statSync2(path).size > MAX_HOOK_LOG_BYTES) truncateSync(path, 0);
+      if (statSync3(path).size > MAX_HOOK_LOG_BYTES) truncateSync(path, 0);
     } catch {
     }
     appendFileSync(path, `${JSON.stringify(line)}
@@ -595,106 +886,68 @@ function stop(ctx) {
   return void 0;
 }
 
-// src/mcp/broker-client.ts
-import { lstatSync } from "node:fs";
-import { connect } from "node:net";
-import { tmpdir } from "node:os";
-import { dirname as dirname2, join as join4 } from "node:path";
-var BrokerError = class extends Error {
-  code;
-  constructor(code, message) {
-    super(message);
-    this.name = "BrokerError";
-    this.code = code;
+// src/coexist/peer.ts
+function coded(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+function parseMaskAnswer(line) {
+  const m = JSON.parse(line);
+  if (m === null || typeof m !== "object" || Array.isArray(m)) throw coded("protocol", "mask answer is not an object");
+  const o = m;
+  if (o["ok"] !== true) {
+    const code = typeof o["code"] === "string" ? o["code"] : "unknown";
+    throw coded(code, `mask failed: ${code}`);
   }
-};
-function brokerSocketPath(stateDir, env = process.env) {
-  return socketPath(stateDir, process.getuid?.() ?? 0, tmpdir(), env["XDG_RUNTIME_DIR"]);
-}
-function errorCode2(err) {
-  return err !== null && typeof err === "object" ? err.code : void 0;
-}
-function untrusted(path, reason) {
-  return new BrokerError("untrusted", `Refusing to connect to the 1password-bridge broker socket ${path}: ${reason}.`);
-}
-function lstatIfPresent(lstat, path) {
-  try {
-    return lstat(path);
-  } catch (err) {
-    if (errorCode2(err) === "ENOENT") return void 0;
-    throw err;
+  if (o["op"] !== "mask" || typeof o["known"] !== "boolean" || typeof o["changed"] !== "boolean" || !Object.hasOwn(o, "output")) {
+    throw coded("protocol", "mask answer has the wrong shape");
   }
+  const missing = o["missing"];
+  if (!Array.isArray(missing) || !missing.every((x) => typeof x === "string")) throw coded("protocol", "mask answer has the wrong shape");
+  return { known: o["known"], changed: o["changed"], output: o["output"], missing: [...missing] };
 }
-function checkSocket(path, uid, lstat) {
-  const dir = lstatIfPresent(lstat, dirname2(path));
-  if (dir === void 0) return "absent";
-  if (dir.isSymbolicLink()) throw untrusted(path, "its directory is a symbolic link");
-  if (!dir.isDirectory()) throw untrusted(path, "its directory is not a directory");
-  if (dir.uid !== uid) throw untrusted(path, "its directory is owned by another user");
-  if ((dir.mode & 63) !== 0) throw untrusted(path, "its directory is open to other users");
-  const socket = lstatIfPresent(lstat, path);
-  if (socket === void 0) return "absent";
-  if (!socket.isSocket()) throw untrusted(path, "it is not a socket");
-  if (socket.uid !== uid) throw untrusted(path, "the socket is owned by another user");
-  return "present";
-}
-async function connectOnce(path, lstat) {
-  const uid = process.getuid?.();
-  if (uid !== void 0 && checkSocket(path, uid, lstat) === "absent") {
-    throw Object.assign(new Error(`${path} does not exist`), { code: "ENOENT" });
-  }
-  return new Promise((resolve2, reject) => {
-    const socket = connect(path);
-    socket.once("connect", () => {
-      socket.off("error", reject);
-      resolve2(socket);
+function socketAsk(maxBytes, connect2 = connectSocket) {
+  return async (peer, session, tickets, output, timeoutMs) => {
+    const late = () => coded("timeout", `${peer.bridge} did not answer within ${timeoutMs} ms`);
+    if (timeoutMs <= 0) throw late();
+    let timer;
+    let timedOut = false;
+    let socket;
+    const expired = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        socket?.destroy();
+        reject(late());
+      }, timeoutMs);
     });
-    socket.once("error", reject);
-  });
-}
-function notRunning(err) {
-  const code = errorCode2(err);
-  const why = typeof code === "string" ? ` (${code})` : "";
-  return new BrokerError("unavailable", `The 1password-bridge broker is not reachable${why}.`);
-}
-async function connectSocket(path, lstat = lstatSync) {
-  try {
-    return await connectOnce(path, lstat);
-  } catch (err) {
-    if (err instanceof BrokerError) throw err;
-    throw notRunning(err);
-  }
-}
-async function exchange(socket, req, timeoutMs, maxBytes = MAX_LINE_BYTES) {
-  socket.on("error", () => {
-  });
-  let timer;
-  try {
-    socket.write(encodeLine(req));
-    const reading = readLine(socket, maxBytes);
-    const line = timeoutMs === void 0 ? await reading : await Promise.race([
-      reading,
-      new Promise((_resolve, reject) => {
-        timer = setTimeout(() => reject(new BrokerError("timeout", `The 1password-bridge broker did not answer within ${timeoutMs} ms.`)), timeoutMs);
-      })
-    ]);
-    if (line === null) return null;
-    const response = parseResponse(line, req.op);
-    if (response === null) throw new BrokerError("protocol", "The 1password-bridge broker sent an answer this server does not understand.");
-    return response;
-  } catch (err) {
-    if (err instanceof BrokerError) throw err;
-    throw new BrokerError("protocol", "The 1password-bridge broker sent an answer this server does not understand.");
-  } finally {
-    if (timer !== void 0) clearTimeout(timer);
-    socket.destroy();
-  }
-}
-async function requestRunning(req, options) {
-  const socket = await connectSocket(brokerSocketPath(options.stateDir, options.env), options.lstat);
-  const response = await exchange(socket, req, options.timeoutMs, options.maxBytes);
-  if (response === null) throw new BrokerError("closed", "The 1password-bridge broker closed the connection without an answer.");
-  return response;
+    try {
+      const work = (async () => {
+        const s = await connect2(peer.socket);
+        if (timedOut) {
+          s.destroy();
+          throw late();
+        }
+        socket = s;
+        s.on("error", () => {
+        });
+        s.write(`${JSON.stringify({ v: peer.v, op: "mask", session, tickets: [...tickets], output })}
+`);
+        return readLine(s, maxBytes);
+      })();
+      work.catch(() => {
+      });
+      const line = await Promise.race([work, expired]);
+      if (line === null) throw coded("closed", `${peer.bridge} closed the connection without an answer`);
+      try {
+        return parseMaskAnswer(line);
+      } catch (err) {
+        if (err instanceof SyntaxError) throw coded("protocol", "mask answer is not JSON");
+        throw err;
+      }
+    } finally {
+      if (timer !== void 0) clearTimeout(timer);
+      socket?.destroy();
+    }
+  };
 }
 
 // src/hooks/broker.ts
@@ -713,7 +966,7 @@ function brokerAsk(ctx, timeoutMs = HOOK_BROKER_TIMEOUT_MS) {
 }
 
 // src/hooks/post-tool-use-failure.ts
-var MASK_LABEL = /<masked ticket=(tkt_[a-z2-7]{16})>/g;
+var MASK_LABEL = new RegExp(`<masked ticket=(${TICKET_PREFIX}[a-z2-7]{16})>`, "g");
 function labelCounts(text) {
   const counts = /* @__PURE__ */ new Map();
   for (const m of text.matchAll(MASK_LABEL)) {
@@ -722,7 +975,7 @@ function labelCounts(text) {
   }
   return counts;
 }
-async function postToolUseFailure(ctx, ask = brokerAsk(ctx)) {
+async function postToolUseFailure(ctx, ask = socketAsk(MAX_OUTPUT_BYTES)) {
   if (ctx.input["tool_name"] !== "Bash") return void 0;
   try {
     boardFailed(ctx);
@@ -736,9 +989,8 @@ async function postToolUseFailure(ctx, ask = brokerAsk(ctx)) {
   let leaked;
   if (!masked.unreadable) {
     try {
-      const answer = await ask({ v: PROTOCOL_VERSION, op: "mask", session: masked.id, tickets: masked.tickets, output: error });
-      if (!answer.ok) throw new BrokerFailure(answer.code);
-      if (answer.op === "mask" && answer.known) {
+      const answer = await ask(ctx.self, masked.id, masked.tickets, error, HOOK_BROKER_TIMEOUT_MS);
+      if (answer.known) {
         if (!answer.changed) return void 0;
         const quoted = labelCounts(error);
         const added = [...labelCounts(String(answer.output))].filter(([id, n]) => n > (quoted.get(id) ?? 0)).map(([id]) => id);
@@ -770,47 +1022,124 @@ function withholdDeep(v, note) {
   return v;
 }
 
-// src/hooks/post-tool-use.ts
-function withheldNote(tickets) {
-  const which = tickets.length === 0 ? "the tickets of this session" : tickets.join(", ");
-  return `[1password-bridge: output withheld, masking failed; call release with ${which} to stop masking]`;
+// src/coexist/chain.ts
+var CHAIN_BUDGET_MS = 12e3;
+async function maskChain(o) {
+  let bridges;
+  try {
+    bridges = listMarkers(o.shared, o.session);
+  } catch (err) {
+    o.onError?.("*", err);
+    return { kind: "withheld", shortfalls: [{ bridge: "*", reason: "unreadable", tickets: [] }] };
+  }
+  if (bridges.length === 0) return { kind: "none" };
+  let output = o.output;
+  let changed = false;
+  const shortfalls = [];
+  for (const bridge of bridges) {
+    let entry;
+    try {
+      entry = bridge === o.self.bridge ? o.self : readEntry(o.shared, o.session, bridge);
+    } catch (err) {
+      o.onError?.(bridge, err);
+      entry = void 0;
+    }
+    if (entry === void 0) {
+      shortfalls.push({ bridge, reason: "unregistered", tickets: [] });
+      continue;
+    }
+    let tickets;
+    try {
+      tickets = readMarker(o.shared, o.session, bridge);
+    } catch (err) {
+      o.onError?.(bridge, err);
+      shortfalls.push({ bridge, reason: "unreadable", tickets: [] });
+      continue;
+    }
+    if (tickets === void 0) continue;
+    const pattern = ticketPattern(entry.ticket_prefix);
+    if (tickets.length === 0 || !tickets.every((t) => pattern.test(t))) {
+      shortfalls.push({ bridge, reason: "unreadable", tickets: [] });
+      continue;
+    }
+    const remaining = o.deadline - o.now();
+    if (remaining <= 0) {
+      shortfalls.push({ bridge, reason: "failed", tickets });
+      continue;
+    }
+    try {
+      const answer = await o.ask(entry, o.session, tickets, output, remaining);
+      if (!answer.known) {
+        shortfalls.push({ bridge, reason: "missing", tickets: answer.missing });
+        continue;
+      }
+      if (answer.changed) {
+        output = answer.output;
+        changed = true;
+      }
+    } catch (err) {
+      o.onError?.(bridge, err);
+      shortfalls.push({ bridge, reason: "failed", tickets });
+    }
+  }
+  if (shortfalls.length > 0) return { kind: "withheld", shortfalls };
+  return changed ? { kind: "masked", output } : { kind: "none" };
 }
-var UNREADABLE_MARKER_NOTE = "[1password-bridge: output withheld, the masking marker of this session cannot be read; the Bash output stays withheld until the session ends, or, when the marker is only empty, until the next redeem delivers a masked value]";
+function shortfallText(s) {
+  switch (s.reason) {
+    case "missing":
+    case "failed":
+      return `${s.bridge}: call its release tool with ${s.tickets.length === 0 ? "the tickets of this session" : s.tickets.join(", ")} to stop masking`;
+    case "unregistered":
+      return `${s.bridge}: its masks cannot be reached in this session; the Bash output stays withheld until the session ends`;
+    case "unreadable":
+      return s.bridge === "*" ? "the masking markers of this session cannot be read; the Bash output stays withheld until the session ends" : `${s.bridge}: its masking marker cannot be read; the Bash output stays withheld until the session ends, or, when the marker is only empty, until its next redeem delivers a masked value`;
+  }
+}
+function withheldNote(shortfalls) {
+  return `[secret bridges: output withheld, masking failed; ${shortfalls.map(shortfallText).join("; ")}]`;
+}
+function withheldOutput(response, note) {
+  try {
+    return { output: withholdDeep(response, note), fallback: false };
+  } catch {
+    return { output: { stdout: note, stderr: note, interrupted: false, isImage: false }, fallback: true };
+  }
+}
+
+// src/hooks/post-tool-use.ts
 function replaced(updatedToolOutput) {
   return { hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput } };
 }
-function withheld(ctx, response, note) {
-  try {
-    return replaced(withholdDeep(response, note));
-  } catch (err) {
-    logHookError(ctx.stateDir, "PostToolUse", "withhold", err);
-    return replaced({ stdout: note, stderr: note, interrupted: false, isImage: false });
-  }
+function maskStep(bridge) {
+  if (bridge === BRIDGE_NAME) return "mask";
+  return bridge === "*" ? "marker" : "mask-peer";
 }
-async function postToolUse(ctx, ask = brokerAsk(ctx)) {
+async function postToolUse(ctx, ask = socketAsk(MAX_OUTPUT_BYTES)) {
   if (ctx.input["tool_name"] !== "Bash") return void 0;
   try {
     boardAfter(ctx);
   } catch (err) {
     logHookError(ctx.stateDir, "PostToolUse", "board", err);
   }
-  const masked = maskedSession(ctx);
-  if (masked === void 0) return void 0;
+  const id = liveSessionId(ctx.input);
+  if (id === void 0) return void 0;
   const response = ctx.input["tool_response"];
-  if (masked.unreadable) {
-    logHookError(ctx.stateDir, "PostToolUse", "marker", new Error("The masked marker cannot be read or holds no ticket id"));
-    return withheld(ctx, response, UNREADABLE_MARKER_NOTE);
-  }
-  try {
-    const answer = await ask({ v: PROTOCOL_VERSION, op: "mask", session: masked.id, tickets: masked.tickets, output: response });
-    if (!answer.ok) throw new BrokerFailure(answer.code);
-    if (answer.op !== "mask") throw new Error(`unexpected ${answer.op}`);
-    if (!answer.known) return withheld(ctx, response, withheldNote(answer.missing));
-    return answer.changed ? replaced(answer.output) : void 0;
-  } catch (err) {
-    logHookError(ctx.stateDir, "PostToolUse", "mask", err);
-    return withheld(ctx, response, withheldNote(masked.tickets));
-  }
+  const result = await maskChain({
+    shared: ctx.sharedDir,
+    session: id,
+    self: ctx.self,
+    output: response,
+    ask,
+    deadline: Date.now() + CHAIN_BUDGET_MS,
+    now: Date.now,
+    onError: (bridge, err) => logHookError(ctx.stateDir, "PostToolUse", maskStep(bridge), err)
+  });
+  if (result.kind === "none") return void 0;
+  if (result.kind === "masked") return replaced(result.output);
+  const { output, fallback } = withheldOutput(response, withheldNote(result.shortfalls));
+  if (fallback) logHookError(ctx.stateDir, "PostToolUse", "withhold", new Error("response too deep"));
+  return replaced(output);
 }
 
 // src/hooks/pre-tool-use.ts
@@ -845,7 +1174,7 @@ function preToolUse(ctx) {
 }
 
 // src/hooks/session-end.ts
-import { rmSync as rmSync3 } from "node:fs";
+import { rmSync as rmSync4 } from "node:fs";
 async function sessionEnd(ctx, ask = brokerAsk(ctx, END_SESSION_TIMEOUT_MS)) {
   const id = liveSessionId(ctx.input);
   if (id === void 0) return void 0;
@@ -856,16 +1185,21 @@ async function sessionEnd(ctx, ask = brokerAsk(ctx, END_SESSION_TIMEOUT_MS)) {
     if (!(err instanceof BrokerError && err.code === "unavailable")) logHookError(ctx.stateDir, "SessionEnd", "end-session", err);
   }
   try {
-    rmSync3(sessionDir(ctx.stateDir, id), { recursive: true, force: true });
+    rmSync4(sessionDir(ctx.stateDir, id), { recursive: true, force: true });
   } catch (err) {
     logHookError(ctx.stateDir, "SessionEnd", "remove", err);
+  }
+  try {
+    removeBridgeFiles(ctx.sharedDir, id, BRIDGE_NAME);
+  } catch (err) {
+    logHookError(ctx.stateDir, "SessionEnd", "shared", err);
   }
   return void 0;
 }
 
 // src/hooks/session-start.ts
-import { appendFileSync as appendFileSync2, chmodSync as chmodSync2, lstatSync as lstatSync2, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync3, rmSync as rmSync4, statSync as statSync4 } from "node:fs";
-import { join as join6 } from "node:path";
+import { appendFileSync as appendFileSync2, chmodSync as chmodSync2, lstatSync as lstatSync3, mkdirSync as mkdirSync4, readdirSync as readdirSync3, readFileSync as readFileSync5, rmSync as rmSync5, statSync as statSync5 } from "node:fs";
+import { join as join8 } from "node:path";
 
 // src/session-lifetime.ts
 var SESSION_FORGET_MS = 7 * 24 * 60 * 60 * 1e3;
@@ -873,9 +1207,9 @@ var FORGET_SCAN_MS = 10 * 60 * 1e3;
 var SWEEP_AGE_MS = SESSION_FORGET_MS + 60 * 60 * 1e3;
 
 // src/hooks/diagnostics.ts
-import { accessSync, constants, statSync as statSync3 } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { delimiter, join as join5 } from "node:path";
+import { accessSync, constants, statSync as statSync4 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import { delimiter, join as join7 } from "node:path";
 
 // src/strings.ts
 var SDK_INTEGRATION_SETTING = "Settings > Developer > Integrate with 1Password SDKs";
@@ -883,7 +1217,7 @@ var SDK_INTEGRATION_SETTING = "Settings > Developer > Integrate with 1Password S
 // src/hooks/diagnostics.ts
 function isFile(path) {
   try {
-    return statSync3(path).isFile();
+    return statSync4(path).isFile();
   } catch {
     return false;
   }
@@ -891,7 +1225,7 @@ function isFile(path) {
 var SYSTEM_PROBE = {
   platform: process.platform,
   get home() {
-    return homedir2();
+    return homedir3();
   },
   isFile,
   isExecutable(path) {
@@ -910,7 +1244,7 @@ var LINUX_LIBRARY = "libop_sdk_ipc_client.so";
 var INTEGRATION = `then turn on ${SDK_INTEGRATION_SETTING} in the app`;
 function onPath(command, env, probe) {
   const dirs = (env["PATH"] ?? "").split(delimiter).filter((dir) => dir !== "");
-  return dirs.some((dir) => probe.isExecutable(join5(dir, command)));
+  return dirs.some((dir) => probe.isExecutable(join7(dir, command)));
 }
 function missingDependencies(env, probe) {
   const missing = [];
@@ -922,7 +1256,7 @@ function missingDependencies(env, probe) {
           stops: "redeem"
         });
       }
-      if (!probe.isFile(MAC_LIBRARY) && !probe.isFile(join5(probe.home, MAC_LIBRARY))) {
+      if (!probe.isFile(MAC_LIBRARY) && !probe.isFile(join7(probe.home, MAC_LIBRARY))) {
         missing.push({
           text: `the 1Password desktop app was not found (no libop_sdk_ipc_client.dylib in /Applications/1Password.app or ~/Applications/1Password.app); install 1Password 8 for Mac, ${INTEGRATION}.`,
           stops: "all"
@@ -937,7 +1271,7 @@ function missingDependencies(env, probe) {
           stops: "redeem"
         });
       }
-      if (!LINUX_LIBRARY_DIRS.some((dir) => probe.isFile(join5(dir, LINUX_LIBRARY)))) {
+      if (!LINUX_LIBRARY_DIRS.some((dir) => probe.isFile(join7(dir, LINUX_LIBRARY)))) {
         missing.push({
           text: `the 1Password desktop app was not found (no ${LINUX_LIBRARY} in ${LINUX_LIBRARY_DIRS.join(", ")}); install the 1Password 8 desktop app, ${INTEGRATION}.`,
           stops: "all"
@@ -977,11 +1311,14 @@ function pathLine(pluginRoot) {
 function stateDirLine(stateDir) {
   return `export OP_BRIDGE_STATE_DIR=${shellQuote(stateDir)}`;
 }
+function sharedDirLine(shared) {
+  return `export CLAUDE_SECRET_BRIDGES_DIR=${shellQuote(shared)}`;
+}
 function exitTrapLine(pluginRoot) {
-  const quoted = shellQuote(join6(pluginRoot, "bin", "exit-trap.sh"));
+  const quoted = shellQuote(join8(pluginRoot, "bin", "exit-trap.sh"));
   return `[ -f ${quoted} ] && . ${quoted}`;
 }
-function errCode3(err) {
+function errCode4(err) {
   return err !== null && typeof err === "object" ? err.code : void 0;
 }
 function holdsStatement(content, statement) {
@@ -994,9 +1331,9 @@ ${statement}
 function appendLine(file, statement) {
   let current = "";
   try {
-    current = readFileSync3(file, "utf8");
+    current = readFileSync5(file, "utf8");
   } catch (err) {
-    if (errCode3(err) !== "ENOENT") throw err;
+    if (errCode4(err) !== "ENOENT") throw err;
   }
   if (holdsStatement(current, statement)) return;
   const separator = current === "" || current.endsWith("\n") ? "" : "\n";
@@ -1005,7 +1342,7 @@ function appendLine(file, statement) {
 }
 function lastSeen(stateDir, id, dirMtimeMs) {
   try {
-    return statSync4(lastSeenPath(stateDir, id)).mtimeMs;
+    return statSync5(lastSeenPath(stateDir, id)).mtimeMs;
   } catch {
     return dirMtimeMs;
   }
@@ -1013,25 +1350,25 @@ function lastSeen(stateDir, id, dirMtimeMs) {
 function sweepSessions(stateDir, keep, now) {
   let names;
   try {
-    names = readdirSync2(sessionsDir(stateDir));
+    names = readdirSync3(sessionsDir(stateDir));
   } catch (err) {
-    if (errCode3(err) === "ENOENT") return;
+    if (errCode4(err) === "ENOENT") return;
     throw err;
   }
   for (const name of names) {
     if (!isSessionId(name)) continue;
     const dir = sessionDir(stateDir, name);
     try {
-      const stat = lstatSync2(dir);
+      const stat = lstatSync3(dir);
       if (!stat.isDirectory()) continue;
       for (const file of LEGACY_FILES) {
         try {
-          rmSync4(join6(dir, file), { force: true });
+          rmSync5(join8(dir, file), { force: true });
         } catch (err) {
           logHookError(stateDir, "SessionStart", "legacy", err);
         }
       }
-      if (name !== keep && now - lastSeen(stateDir, name, stat.mtimeMs) > SWEEP_AGE_MS) rmSync4(dir, { recursive: true, force: true });
+      if (name !== keep && now - lastSeen(stateDir, name, stat.mtimeMs) > SWEEP_AGE_MS) rmSync5(dir, { recursive: true, force: true });
     } catch (err) {
       logHookError(stateDir, "SessionStart", "sweep", err);
     }
@@ -1042,21 +1379,45 @@ function sessionStart(ctx, probe = SYSTEM_PROBE, now = Date.now()) {
   if (id !== void 0) {
     try {
       const dir = sessionDir(ctx.stateDir, id);
-      mkdirSync3(dir, { recursive: true, mode: 448 });
+      mkdirSync4(dir, { recursive: true, mode: 448 });
       chmodSync2(dir, 448);
       touchLastSeen(ctx.stateDir, id, now);
       const cwd = ctx.input["cwd"];
-      if (typeof cwd === "string" && cwd !== "") writeSessionInfo(ctx.stateDir, id, { cwd });
+      const startDir = typeof cwd === "string" && cwd !== "" ? cwd : readSessionInfo(ctx.stateDir, id).cwd;
+      writeSessionInfo(ctx.stateDir, id, { ...startDir === void 0 ? {} : { cwd: startDir }, sharedDir: ctx.sharedDir });
+    } catch (err) {
+      logHookError(ctx.stateDir, "SessionStart", "session", err);
+    }
+    try {
+      const shared = sharedSessionDir(ctx.sharedDir, id);
+      mkdirSync4(shared, { recursive: true, mode: 448 });
+      chmodSync2(ctx.sharedDir, 448);
+      chmodSync2(shared, 448);
+    } catch (err) {
+      logHookError(ctx.stateDir, "SessionStart", "shared", err);
+    }
+    try {
+      writeEntry2(ctx.sharedDir, id, ctx.self);
+    } catch (err) {
+      logHookError(ctx.stateDir, "SessionStart", "registry", err);
+    }
+    try {
+      rmSync5(legacyMarkerPath(ctx.stateDir, id), { force: true });
+    } catch (err) {
+      logHookError(ctx.stateDir, "SessionStart", "legacy-marker", err);
+    }
+    try {
       const envFile = ctx.env["CLAUDE_ENV_FILE"];
       if (envFile !== void 0 && envFile !== "") {
         appendLine(envFile, stateDirLine(ctx.stateDir));
+        appendLine(envFile, sharedDirLine(ctx.sharedDir));
         if (ctx.pluginRoot !== "") {
           appendLine(envFile, pathLine(ctx.pluginRoot));
           appendLine(envFile, exitTrapLine(ctx.pluginRoot));
         }
       }
     } catch (err) {
-      logHookError(ctx.stateDir, "SessionStart", "session", err);
+      logHookError(ctx.stateDir, "SessionStart", "env", err);
     }
   }
   try {
@@ -1064,6 +1425,7 @@ function sessionStart(ctx, probe = SYSTEM_PROBE, now = Date.now()) {
   } catch (err) {
     logHookError(ctx.stateDir, "SessionStart", "sweep", err);
   }
+  sweepShared(ctx.sharedDir, id, now, SWEEP_AGE_MS, (err) => logHookError(ctx.stateDir, "SessionStart", "shared-sweep", err));
   return diagnosticsOutput(missingDependencies(ctx.env, probe));
 }
 
@@ -1096,6 +1458,11 @@ function keepSession(ctx, now = Date.now(), fail = (step, err) => logHookError(c
     fail("touch", err);
   }
   try {
+    touchEntry(ctx.sharedDir, id, BRIDGE_NAME, now);
+  } catch (err) {
+    fail("registry", err);
+  }
+  try {
     pruneStale(ctx.stateDir, id, now);
   } catch (err) {
     fail("prune", err);
@@ -1119,7 +1486,14 @@ async function runHook(io) {
     if (!isPlainObject(parsed)) return;
     const input = parsed;
     event = input["hook_event_name"];
-    const ctx = { input, stateDir, pluginRoot: io.env["CLAUDE_PLUGIN_ROOT"] ?? "", env: io.env };
+    const ctx = {
+      input,
+      stateDir,
+      sharedDir: sharedDir(io.env),
+      self: { bridge: BRIDGE_NAME, socket: brokerSocketPath(stateDir, io.env), v: PROTOCOL_VERSION, ticket_prefix: TICKET_PREFIX },
+      pluginRoot: io.env["CLAUDE_PLUGIN_ROOT"] ?? "",
+      env: io.env
+    };
     keepSession(ctx);
     const output = await dispatch(ctx);
     if (output !== void 0) io.write(`${JSON.stringify(output)}

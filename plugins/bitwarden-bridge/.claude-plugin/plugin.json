@@ -1,0 +1,31 @@
+{
+  "name": "bitwarden-bridge",
+  "version": "0.1.0",
+  "description": "Hands Bitwarden fields to Claude Code commands through one-use tickets approved in a window, with values masked in Bash output.",
+  "author": {
+    "name": "null-topology"
+  },
+  "license": "MIT",
+  "userConfig": {
+    "idle_window_minutes": {
+      "type": "number",
+      "title": "Access window (minutes)",
+      "description": "Minutes after the last search, fields, issue_tickets or redeem until the broker forgets its key. The next use unlocks again through Bitwarden Desktop. Tickets and masks are kept regardless.",
+      "default": 60,
+      "min": 5,
+      "max": 720
+    },
+    "bw_path": {
+      "type": "string",
+      "title": "Path to bw",
+      "description": "Absolute path to bw; empty means the first bw on PATH"
+    },
+    "language": {
+      "type": "string",
+      "title": "Window language",
+      "description": "Language of the approval window.",
+      "options": ["en", "uk"],
+      "default": "en"
+    }
+  }
+}

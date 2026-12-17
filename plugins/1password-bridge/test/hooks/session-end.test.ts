@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { markTicket, readMarker } from '../../src/coexist/markers.ts';
+import { markerPath, registryPath, sharedSessionDir } from '../../src/coexist/paths.ts';
+import { readEntry, writeEntry } from '../../src/coexist/registry.ts';
 import type { AskBroker } from '../../src/hooks/broker.ts';
 import { hookLogPath } from '../../src/hooks/log.ts';
 import { sessionEnd } from '../../src/hooks/session-end.ts';
 import { BrokerError, type BrokerErrorCode } from '../../src/mcp/broker-client.ts';
-import { sessionDir } from '../../src/paths.ts';
-import { markTicket, touchLastSeen } from '../../src/session-files.ts';
+import { BRIDGE_NAME, sessionDir } from '../../src/paths.ts';
+import { touchLastSeen } from '../../src/session-files.ts';
 import { PROTOCOL_VERSION } from '../../src/version.ts';
-import { context, OTHER_SESSION_ID, sandbox, SECRET, SESSION_ID, type Sandbox } from './helpers.ts';
+import { context, OTHER_SESSION_ID, sandbox, SECRET, selfEntry, SESSION_ID, type Sandbox } from './helpers.ts';
 
 let box: Sandbox;
 
@@ -27,6 +30,37 @@ function input(sessionId: unknown = SESSION_ID) {
 const ended: AskBroker = async () => ({ ok: true, op: 'end_session' });
 
 describe('sessionEnd', () => {
+  test("removes this bridge's registry entry and marker, keeps another bridge's, and the session directory once empty", async () => {
+    const peer = { bridge: 'bitwarden-bridge', socket: '/s/b.sock', v: 1, ticket_prefix: 'bwt_' };
+    writeEntry(box.sharedDir, SESSION_ID, selfEntry(box.stateDir));
+    writeEntry(box.sharedDir, SESSION_ID, peer);
+    markTicket(box.sharedDir, SESSION_ID, BRIDGE_NAME, 'tkt_aaaaaaaaaaaaaaaa');
+    markTicket(box.sharedDir, SESSION_ID, peer.bridge, 'bwt_aaaaaaaaaaaaaaaa');
+    assert.equal(await sessionEnd(context(box.stateDir, input()), ended), undefined);
+    assert.equal(existsSync(registryPath(box.sharedDir, SESSION_ID, BRIDGE_NAME)), false);
+    assert.equal(existsSync(markerPath(box.sharedDir, SESSION_ID, BRIDGE_NAME)), false);
+    assert.deepEqual(readEntry(box.sharedDir, SESSION_ID, peer.bridge), peer);
+    assert.deepEqual(readMarker(box.sharedDir, SESSION_ID, peer.bridge), ['bwt_aaaaaaaaaaaaaaaa']);
+    // This bridge alone: the session directory ends empty and goes too.
+    rmSync(sharedSessionDir(box.sharedDir, SESSION_ID), { recursive: true });
+    writeEntry(box.sharedDir, SESSION_ID, selfEntry(box.stateDir));
+    markTicket(box.sharedDir, SESSION_ID, BRIDGE_NAME, 'tkt_aaaaaaaaaaaaaaaa');
+    assert.equal(await sessionEnd(context(box.stateDir, input()), ended), undefined);
+    assert.equal(existsSync(sharedSessionDir(box.sharedDir, SESSION_ID)), false, 'the empty session directory goes');
+  });
+
+  test('a shared directory that cannot be cleaned is logged at step shared and the state files still go', async () => {
+    touchLastSeen(box.stateDir, SESSION_ID, Date.now());
+    mkdirSync(box.root, { recursive: true });
+    writeFileSync(box.sharedDir, '');
+    assert.equal(await sessionEnd(context(box.stateDir, input()), ended), undefined);
+    assert.equal(existsSync(sessionDir(box.stateDir, SESSION_ID)), false);
+    const steps = readFileSync(hookLogPath(box.stateDir), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => (JSON.parse(line) as Record<string, unknown>)['step']);
+    assert.deepEqual(steps, ['shared']);
+  });
   test('removes the session directory, and only that one', async () => {
     touchLastSeen(box.stateDir, SESSION_ID, Date.now());
     touchLastSeen(box.stateDir, OTHER_SESSION_ID, Date.now());
@@ -76,7 +110,7 @@ describe('sessionEnd', () => {
     });
     asks.push(async () => ({ ok: false, code: 'displaced', message: 'another broker took the socket' }));
     for (const ask of asks) {
-      markTicket(box.stateDir, SESSION_ID, 'tkt_aaaaaaaaaaaaaaaa');
+      markTicket(box.sharedDir, SESSION_ID, BRIDGE_NAME, 'tkt_aaaaaaaaaaaaaaaa');
       assert.equal(await sessionEnd(context(box.stateDir, input()), ask), undefined);
       assert.equal(existsSync(sessionDir(box.stateDir, SESSION_ID)), false);
     }
@@ -91,7 +125,7 @@ describe('sessionEnd', () => {
       throw new Error(`down near ${SECRET}`);
     });
     for (const ask of asks) {
-      markTicket(box.stateDir, SESSION_ID, 'tkt_aaaaaaaaaaaaaaaa');
+      markTicket(box.sharedDir, SESSION_ID, BRIDGE_NAME, 'tkt_aaaaaaaaaaaaaaaa');
       assert.equal(await sessionEnd(context(box.stateDir, input()), ask), undefined);
       assert.equal(existsSync(sessionDir(box.stateDir, SESSION_ID)), false);
     }
@@ -113,7 +147,7 @@ describe('sessionEnd', () => {
       throw new BrokerError('unavailable', 'The 1password-bridge broker is not running.');
     };
     for (const ask of [down, ended]) {
-      markTicket(box.stateDir, SESSION_ID, 'tkt_aaaaaaaaaaaaaaaa');
+      markTicket(box.sharedDir, SESSION_ID, BRIDGE_NAME, 'tkt_aaaaaaaaaaaaaaaa');
       assert.equal(await sessionEnd(context(box.stateDir, input()), ask), undefined);
       assert.equal(existsSync(sessionDir(box.stateDir, SESSION_ID)), false);
     }

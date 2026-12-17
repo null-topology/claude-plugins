@@ -4,17 +4,34 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   boardDir,
+  BRIDGE_NAME,
   isSessionId,
   lastSeenPath,
-  maskedMarkerPath,
+  legacyMarkerPath,
   resolveStateDir,
   sessionDir,
   sessionInfoPath,
   socketPath,
+  TICKET_PREFIX,
 } from '../src/paths.ts';
+import { newTicketId } from '../src/broker/tickets.ts';
+import { ticketPattern } from '../src/coexist/paths.ts';
+import { TICKET_ID_PATTERN } from '../src/protocol.ts';
 import { PROTOCOL_VERSION } from '../src/version.ts';
 
 const SOCKET = `broker-v${PROTOCOL_VERSION}.sock`;
+
+describe('bridge name and ticket prefix', () => {
+  test('the bridge name and the ticket prefix this bridge registers', () => {
+    assert.equal(BRIDGE_NAME, '1password-bridge');
+    assert.equal(TICKET_PREFIX, 'tkt_');
+  });
+
+  test('the ticket id pattern and the generator derive from the prefix', () => {
+    assert.equal(TICKET_ID_PATTERN.source, ticketPattern(TICKET_PREFIX).source);
+    for (let i = 0; i < 20; i++) assert.match(newTicketId(), TICKET_ID_PATTERN);
+  });
+});
 
 describe('resolveStateDir', () => {
   test('CLAUDE_PLUGIN_DATA wins over every fallback', () => {
@@ -64,14 +81,14 @@ describe('session ids and session paths', () => {
   test('session paths live under <stateDir>/sessions/<id>', () => {
     assert.equal(sessionDir('/state', 'abc'), '/state/sessions/abc');
     assert.equal(boardDir('/state', 'abc'), '/state/sessions/abc/board');
-    assert.equal(maskedMarkerPath('/state', 'abc'), '/state/sessions/abc/masked');
+    assert.equal(legacyMarkerPath('/state', 'abc'), '/state/sessions/abc/masked');
     assert.equal(lastSeenPath('/state', 'abc'), '/state/sessions/abc/last-seen');
     assert.equal(sessionInfoPath('/state', 'abc'), '/state/sessions/abc/session.json');
   });
 
   test('every session path throws on an invalid id', () => {
     for (const id of ['../x', '', 'x'.repeat(129)]) {
-      for (const path of [sessionDir, boardDir, maskedMarkerPath, lastSeenPath, sessionInfoPath]) {
+      for (const path of [sessionDir, boardDir, legacyMarkerPath, lastSeenPath, sessionInfoPath]) {
         assert.throws(() => path('/state', id), TypeError, `${path.name} ${id}`);
       }
     }

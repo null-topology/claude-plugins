@@ -1,0 +1,5 @@
+#!/bin/sh
+# bw-bridge: the bitwarden-bridge command line. SessionStart puts this directory on PATH for the
+# session's Bash commands; `bw-bridge redeem <ticket>` prints the value of a Bitwarden field once
+# the user approved that use in the broker's window.
+exec node "$(dirname "$0")/../dist/cli.js" "$@"

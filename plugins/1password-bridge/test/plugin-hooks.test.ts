@@ -10,6 +10,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { CHAIN_BUDGET_MS } from '../src/coexist/chain.ts';
 import { BASH_TOOL, BRIDGE_TOOL } from '../src/hooks/pre-tool-use.ts';
 import { TOOL_LIST } from '../src/mcp/tools.ts';
 
@@ -62,5 +63,17 @@ describe('plugin hooks', () => {
   test('PostToolUse and PostToolUseFailure see Bash only', () => {
     assert.equal(onlyMatcher('PostToolUse'), BASH_TOOL.source);
     assert.equal(onlyMatcher('PostToolUseFailure'), BASH_TOOL.source);
+  });
+
+  test('the PostToolUse timeout outlasts the masking chain budget', () => {
+    const timeouts = (HOOKS['PostToolUse'] ?? []).flatMap((group) => (group as { hooks?: { timeout?: number }[] }).hooks ?? []).map((h) => h.timeout);
+    assert.deepEqual(timeouts, [15]);
+    assert.ok((timeouts[0] ?? 0) > CHAIN_BUDGET_MS / 1000);
+  });
+
+  test('the exit trap checks the shared markers and the 0.3.0 marker', () => {
+    const trap = readFileSync(new URL('../bin/exit-trap.sh', import.meta.url), 'utf8');
+    assert.ok(trap.includes('CLAUDE_SECRET_BRIDGES_DIR'));
+    assert.ok(trap.includes('OP_BRIDGE_STATE_DIR'));
   });
 });

@@ -2,32 +2,37 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { BACKGROUND_PRUNE_MARGIN_MS, readBoard, writeEntry } from '../../src/board.ts';
 import { backgroundTaskIds } from '../../src/hooks/board-hooks.ts';
+import { withheldNote } from '../../src/coexist/chain.ts';
+import { markTicket as markShared } from '../../src/coexist/markers.ts';
+import type { AskMask } from '../../src/coexist/peer.ts';
 import { hookLogPath } from '../../src/hooks/log.ts';
-import type { AskBroker } from '../../src/hooks/broker.ts';
-import { postToolUse, withheldNote } from '../../src/hooks/post-tool-use.ts';
+import { postToolUse } from '../../src/hooks/post-tool-use.ts';
 import { postToolUseFailure } from '../../src/hooks/post-tool-use-failure.ts';
 import { dispatch } from '../../src/hooks/run.ts';
 import { BrokerError } from '../../src/mcp/broker-client.ts';
-import { boardDir, sessionDir } from '../../src/paths.ts';
-import { markTicket } from '../../src/session-files.ts';
+import { boardDir, BRIDGE_NAME, sessionDir } from '../../src/paths.ts';
 import { context, sandbox, SECRET, SESSION_ID } from './helpers.ts';
 
 const TICKET = 'tkt_aaaaaaaaaaaaaaaa';
 
+/** Marks TICKET for this bridge in the sandbox's shared directory, beside `stateDir`. */
+function markTicket(stateDir: string, session: string, ticket: string): void {
+  markShared(join(dirname(stateDir), 'shared'), session, BRIDGE_NAME, ticket);
+}
+
 /** A broker that masks SECRET the way the real one does. */
-const masking: AskBroker = async (req) => {
-  if (req.op !== 'mask') throw new Error(`unexpected ${req.op}`);
-  const text = JSON.stringify(req.output);
+const masking: AskMask = async (_peer, _session, _tickets, output) => {
+  const text = JSON.stringify(output);
   const masked = text.replaceAll(SECRET, `<masked ticket=${TICKET}>`);
   const changed = masked !== text;
-  return { ok: true, op: 'mask', known: true, changed, output: changed ? (JSON.parse(masked) as unknown) : null, missing: [] };
+  return { known: true, changed, output: changed ? (JSON.parse(masked) as unknown) : null, missing: [] };
 };
 
-const down: AskBroker = async () => {
+const down: AskMask = async () => {
   throw new BrokerError('unavailable', 'The 1password-bridge broker is not running.');
 };
 
@@ -327,7 +332,7 @@ describe('a board that fails', () => {
     try {
       markTicket(box.stateDir, SESSION_ID, TICKET);
       breakBoard(box.stateDir);
-      const note = withheldNote([TICKET]);
+      const note = withheldNote([{ bridge: BRIDGE_NAME, reason: 'failed', tickets: [TICKET] }]);
       // Every string is withheld, the background task id too; the keys stay.
       for (const [response, expected] of [
         [{ stdout: `TOKEN=${SECRET}` }, { stdout: note }],

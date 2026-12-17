@@ -41,12 +41,22 @@
     {
       "name": "1password-bridge",
       "description": "Finds 1Password items by title without showing values and hands their fields to Claude Code commands through one-use tickets, each use approved in a window that shows the command, and masks secret values in Bash output. A safety net against accidental exposure, not a barrier against the agent.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "author": {
         "name": "null-topology"
       },
       "category": "security",
       "source": "./plugins/1password-bridge"
+    },
+    {
+      "name": "bitwarden-bridge",
+      "description": "Finds Bitwarden items by name without showing values and hands their fields to Claude Code commands through one-use tickets, each use approved in a window that shows the command, and masks secret values in Bash output. A safety net against accidental exposure, not a barrier against the agent.",
+      "version": "0.1.0",
+      "author": {
+        "name": "null-topology"
+      },
+      "category": "security",
+      "source": "./plugins/bitwarden-bridge"
     }
   ]
 }

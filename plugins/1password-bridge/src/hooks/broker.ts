@@ -25,9 +25,9 @@ export class BrokerFailure extends Error {
 }
 
 /**
- * Below the hook timeouts in hooks/hooks.json (PostToolUse 15 s,
- * PostToolUseFailure 10 s), so a slow broker withholds instead of letting
- * Claude Code time the hook out.
+ * Below the PostToolUseFailure hook timeout in hooks/hooks.json (10 s), so a
+ * slow broker leaves the warning instead of letting Claude Code time the hook
+ * out. PostToolUse has its own budget for every bridge (CHAIN_BUDGET_MS).
  */
 export const HOOK_BROKER_TIMEOUT_MS = 8000;
 /** SessionEnd only asks the broker to forget; the file cleanup must not wait long behind it. */

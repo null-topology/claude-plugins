@@ -1,6 +1,6 @@
 {
   "name": "1password-bridge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Finds 1Password items by title without showing values and hands their fields to Claude Code commands through one-use tickets, each use approved in a window that shows the command, and masks secret values in Bash output. A safety net against accidental exposure, not a barrier against the agent.",
   "author": {
     "name": "null-topology"

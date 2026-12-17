@@ -2,9 +2,10 @@
  * How long a session lives unheard of. The broker forgets a session's tickets
  * and masks after SESSION_FORGET_MS without a request for it, found by a scan
  * every FORGET_SCAN_MS (`src/broker/service.ts`); SessionStart sweeps a
- * session's directory, its `masked` marker included, after SWEEP_AGE_MS
- * without a hook run (`src/hooks/session-start.ts`). The two run on different
- * clocks. While the broker hears only hook-driven requests and redeems within
+ * session's directory, and its directory in the shared directory with the
+ * bridge's marker file in `masked/`, after SWEEP_AGE_MS without a hook run
+ * (`src/hooks/session-start.ts`). The two run on different clocks. While the
+ * broker hears only hook-driven requests and redeems within
  * a ticket's lifetime, it forgets at most SESSION_FORGET_MS + TICKET_TTL_MS +
  * FORGET_SCAN_MS (7 d 20 min) after the last hook. The sweep waits an hour
  * past SESSION_FORGET_MS, longer than that, so the broker forgets first and no

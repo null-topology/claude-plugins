@@ -1,8 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { lastSeenPath, maskedMarkerPath, sessionInfoPath } from '../src/paths.ts';
-import { markTicket, readMarker, readSessionInfo, touchLastSeen, unmarkTickets, writeSessionInfo } from '../src/session-files.ts';
+import { statSync, writeFileSync } from 'node:fs';
+import { lastSeenPath, sessionInfoPath } from '../src/paths.ts';
+import { readSessionInfo, touchLastSeen, writeSessionInfo } from '../src/session-files.ts';
 import { sandbox, SESSION_ID } from './hooks/helpers.ts';
 
 describe('session files', () => {
@@ -33,21 +33,22 @@ describe('session files', () => {
     }
   });
 
-  test('the marker lists ticket ids and disappears with the last one', () => {
+  test('session.json keeps the shared directory only when it is an absolute, normalized path', () => {
     const box = sandbox();
     try {
-      assert.equal(readMarker(box.stateDir, SESSION_ID), undefined);
-      markTicket(box.stateDir, SESSION_ID, 'tkt_aaaaaaaaaaaaaaaa');
-      markTicket(box.stateDir, SESSION_ID, 'tkt_bbbbbbbbbbbbbbbb');
-      markTicket(box.stateDir, SESSION_ID, 'tkt_aaaaaaaaaaaaaaaa');
-      assert.deepEqual(readMarker(box.stateDir, SESSION_ID), ['tkt_aaaaaaaaaaaaaaaa', 'tkt_bbbbbbbbbbbbbbbb']);
-      assert.equal(statSync(maskedMarkerPath(box.stateDir, SESSION_ID)).mode & 0o777, 0o600);
-      unmarkTickets(box.stateDir, SESSION_ID, ['tkt_aaaaaaaaaaaaaaaa']);
-      assert.equal(readFileSync(maskedMarkerPath(box.stateDir, SESSION_ID), 'utf8'), 'tkt_bbbbbbbbbbbbbbbb\n');
-      unmarkTickets(box.stateDir, SESSION_ID, ['tkt_bbbbbbbbbbbbbbbb']);
-      assert.equal(existsSync(maskedMarkerPath(box.stateDir, SESSION_ID)), false);
+      writeSessionInfo(box.stateDir, SESSION_ID, { cwd: '/work/repo', sharedDir: '/state/claude-secret-bridges' });
+      assert.deepEqual(readSessionInfo(box.stateDir, SESSION_ID), { cwd: '/work/repo', sharedDir: '/state/claude-secret-bridges' });
+      for (const bad of ['state/claude-secret-bridges', '/state/../claude-secret-bridges', '/state/claude-secret-bridges/', '/state//claude-secret-bridges', '', 5, null]) {
+        writeFileSync(sessionInfoPath(box.stateDir, SESSION_ID), JSON.stringify({ cwd: '/work/repo', sharedDir: bad }));
+        assert.deepEqual(readSessionInfo(box.stateDir, SESSION_ID), { cwd: '/work/repo' }, JSON.stringify(bad));
+      }
     } finally {
       box.cleanup();
     }
+  });
+
+  test('the marker functions moved to the shared agreement', async () => {
+    const mod: Record<string, unknown> = await import('../src/session-files.ts');
+    for (const name of ['readMarker', 'markTicket', 'unmarkTickets']) assert.equal(mod[name], undefined, name);
   });
 });

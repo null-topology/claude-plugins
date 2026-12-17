@@ -22,6 +22,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { Kind } from '../classify.ts';
+import { TICKET_PREFIX } from '../paths.ts';
 import type { FailureCode } from '../protocol.ts';
 import type { Attribute } from '../ref.ts';
 import { TICKET_TTL_MS } from '../ticket-lifetime.ts';
@@ -32,9 +33,9 @@ export { TICKET_TTL_MS };
 
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 
-/** `tkt_` and 16 random lower-case base32 characters (256 is a multiple of 32, so each is uniform). */
+/** TICKET_PREFIX and 16 random lower-case base32 characters (256 is a multiple of 32, so each is uniform). */
 export function newTicketId(random: (size: number) => Buffer = randomBytes): string {
-  let id = 'tkt_';
+  let id = TICKET_PREFIX;
   for (const byte of random(16)) id += BASE32.charAt(byte & 31);
   return id;
 }

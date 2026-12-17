@@ -68,6 +68,7 @@ function setup(over: Partial<BrokerOptions> = {}) {
   const options: BrokerOptions = {
     socketPath: path,
     stateDir: dirname(dirname(path)),
+    sharedDir: join(dirname(dirname(path)), 'shared'),
     connect: async () => account,
     dialog,
     idleMs: 60_000,

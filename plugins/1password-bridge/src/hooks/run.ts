@@ -11,8 +11,12 @@
  */
 
 import { pruneStale } from '../board.ts';
-import { resolveStateDir, type Environment } from '../paths.ts';
+import { sharedDir } from '../coexist/paths.ts';
+import { touchEntry } from '../coexist/registry.ts';
+import { brokerSocketPath } from '../mcp/broker-client.ts';
+import { BRIDGE_NAME, resolveStateDir, TICKET_PREFIX, type Environment } from '../paths.ts';
 import { touchLastSeen } from '../session-files.ts';
+import { PROTOCOL_VERSION } from '../version.ts';
 import { stop } from './board-hooks.ts';
 import { isPlainObject, liveSessionId, type HookContext, type HookInput, type HookOutput } from './common.ts';
 import { logHookError } from './log.ts';
@@ -49,14 +53,15 @@ export async function dispatch(ctx: HookContext): Promise<HookOutput | undefined
 }
 
 /** A `keepSession` step, as the hook log names it. */
-export type KeepStep = 'touch' | 'prune';
+export type KeepStep = 'touch' | 'registry' | 'prune';
 
 /**
- * Every hook run but SessionEnd marks its session live (the SessionStart sweep
- * keys on `last-seen`) and deletes board entries past their age limit.
+ * Every hook run but SessionEnd marks its session live (the SessionStart
+ * sweeps key on `last-seen` and on the registry entry's mtime) and deletes
+ * board entries past their age limit.
  *
  * It never throws: each step that fails goes to `fail`, by default a line in
- * the hook log, and the other step still runs.
+ * the hook log, and the other steps still run.
  */
 export function keepSession(
   ctx: HookContext,
@@ -69,6 +74,11 @@ export function keepSession(
     touchLastSeen(ctx.stateDir, id, now);
   } catch (err) {
     fail('touch', err);
+  }
+  try {
+    touchEntry(ctx.sharedDir, id, BRIDGE_NAME, now);
+  } catch (err) {
+    fail('registry', err);
   }
   try {
     pruneStale(ctx.stateDir, id, now);
@@ -97,7 +107,14 @@ export async function runHook(io: HookIo): Promise<void> {
     if (!isPlainObject(parsed)) return;
     const input: HookInput = parsed;
     event = input['hook_event_name'];
-    const ctx: HookContext = { input, stateDir, pluginRoot: io.env['CLAUDE_PLUGIN_ROOT'] ?? '', env: io.env };
+    const ctx: HookContext = {
+      input,
+      stateDir,
+      sharedDir: sharedDir(io.env),
+      self: { bridge: BRIDGE_NAME, socket: brokerSocketPath(stateDir, io.env), v: PROTOCOL_VERSION, ticket_prefix: TICKET_PREFIX },
+      pluginRoot: io.env['CLAUDE_PLUGIN_ROOT'] ?? '',
+      env: io.env,
+    };
     keepSession(ctx);
     const output = await dispatch(ctx);
     if (output !== undefined) io.write(`${JSON.stringify(output)}\n`);
