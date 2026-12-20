@@ -1,6 +1,6 @@
 ---
 name: save
-description: Keep a handoff so a fresh session can continue after /clear, a compaction or a restart. Invoke once before starting, continuing or resuming work if not yet loaded in this session. Follow “When to write” below, including when the user is about to clear, stop, pause or hand the work over.
+description: Keep a handoff so a fresh session can continue after /clear, a compaction or a restart. Invoke once before starting, continuing or resuming work if not yet loaded in this session. Follow "When to write" below, including when the user is about to clear, stop, pause or hand the work over.
 argument-hint: "[what the next session should focus on]"
 ---
 
@@ -8,7 +8,7 @@ Write the state of the current work into a handoff document, so that a session w
 this conversation can continue without asking the user what was going on.
 
 The document is **living**: create it early and edit it in place. It holds what matters for
-continuing, not a log of steps. See “When to write” below.
+continuing, not a log of steps. See "When to write" below.
 
 A task keeps **one file per day**: the day's file is edited in place that day, and the first
 update on a later day rolls the task over to a new file (see "Rollover" below). Five tasks in one
@@ -185,10 +185,10 @@ and write the new file with the full contract.
 - **Update** when a fresh session with the handoff, the repository and the hook's hints would
   still miss something that matters or have to repeat costly work. Save it then: a decision and
   why, a change applied to a live system (a deploy, a migration, a live config change) and its
-  identifiers, a hard-won result and its identifiers, a blocker or a change of next action. The hook may
-  show a last prompt, a reply or a few actions, and edited paths; these clues can disappear.
+  identifiers, a hard-won result and its identifiers, a blocker or a change of next action. The hook
+  may show a last prompt, a reply or a few actions, and edited paths; these clues can disappear.
   Skip routine edits, checks and finished blocks the next session can reconstruct. Fold related
-  changes into one update. Follow “Rollover” above when an update is due.
+  changes into one update. Follow "Rollover" above when an update is due.
 - Before a block that will run long unattended, add an "in progress, resume like this" note
   **before** starting it.
 - When the user says they are about to clear, stop, pause or hand the work over, bring the

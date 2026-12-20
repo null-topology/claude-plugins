@@ -68,12 +68,11 @@ directory)`, each line is a pointer to a handoff directory, not a candidate: it 
 newest file there, which may be a neighbour's or a frozen day. It was built at startup from the
 real filesystem and covers the startup directory, its ancestors below `$HOME` (unless
 `SEAMLESS_ANCESTORS=0`), the sandbox directory, and descendants up to 7 levels deep outside
-the pruned directories (`.git`,
-`node_modules`, `worktrees`, `.worktrees`, `.terraform`, `vendor`). List the handoff files in
-each of those directories (`ls <dir>/*.md`) and describe each one by its front matter (`status`,
-`task`, `summary`, `next`) or, without front matter, by its H1. Those are the candidates for
-step 2. Without the chain, nothing ties any of them to this session: other sessions may be
-running in the same directory and keeping them.
+the pruned directories (`.git`, `node_modules`, `worktrees`, `.worktrees`, `.terraform`, `vendor`).
+List the handoff files in each of those directories (`ls <dir>/*.md`) and describe each one by its
+front matter (`status`, `task`, `summary`, `next`) or, without front matter, by its H1. Those are
+the candidates for step 2. Without the chain, nothing ties any of them to this session: other
+sessions may be running in the same directory and keeping them.
 
 **No list.** Otherwise resolve the startup directory (the `Startup directory:` line of that
 context, else the primary working directory in the system prompt, else the first `cwd` in this

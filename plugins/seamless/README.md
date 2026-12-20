@@ -20,7 +20,8 @@ prompt cache for that conversation has expired. Now every option is bad:
   "what were we working on?", and you retype the state from memory.
 
 The handoff keeps the state that matters. After `/clear`, the hook can also give the fresh
-session clues to check recent progress. A small step may need checking again. Two things follow:
+session clues to check recent progress. A small step may need checking again.
+With the handoff, `/clear` stops being a loss. Two things follow:
 
 1. **Big sessions on a cold cache are no longer a trap.** Come back after a break, `/clear`,
    say "go on", and the work continues from the handoff. No compaction over cold tokens.
@@ -104,8 +105,12 @@ location again. Version 0.6.0 does not read or move your old handoffs. Set `root
 path of the tree to check and list the old directories:
 
 ```sh
-find "$root" -type d -path '*/.claude/handoffs' -print
+find -H "$root" \( -type d -o -type l \) -path '*/.claude/handoffs' -print
 ```
+
+Check any linked `.claude` directory by hand because `find` does not follow symbolic links below
+`root`; if `.claude/handoffs` is a link and `.seamless/handoffs` is absent, the block below moves
+the link itself.
 
 For each result, set `d` to the absolute directory path **before** `/.claude/handoffs` and run
 this block. It moves the whole directory when the target is absent. Otherwise it checks all
@@ -181,7 +186,9 @@ fired and the session is waiting for you:
 ![Right after /clear: the hook reports a previous session and a handoff directory](docs/after-clear.png)
 
 A fresh session cannot start talking on its own: a turn begins with a message from you. Any word
-will do; the injected context already tells the session to run `/seamless:restore` first.
+will do. If the chain names a handoff, the hook tells the session to run `/seamless:restore`
+first. Otherwise, when you refer to earlier work, the session asks which listed document applies
+or, if none are listed, asks you to confirm what to continue.
 
 ### Seeing what the model received
 
@@ -370,7 +377,8 @@ not empty the hook points at its first entry even if the file lies outside the d
 scans (for example under a pruned `.worktrees`), and it says "none found" only when both lists
 are empty.
 
-Search: `/seamless:search` looks for past work in the same directories `restore` uses. It matches
+Search: `/seamless:search` looks for past work in the same directories `restore` scans on its
+own, with no limit on the depth of descendants (the hook's list stops at seven levels). It matches
 file names first (date range, ticket key, slug words), then reads only the front matter, then
 only the headings, and finally just the sections it needs, walking a task's days through
 `previous` and `next`. Each pass decides what is read first, not what is dropped: when the earlier

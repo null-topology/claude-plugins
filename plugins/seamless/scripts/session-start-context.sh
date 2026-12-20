@@ -208,6 +208,7 @@ handoffs_edited() {
       | select(.name=="Write" or .name=="Edit" or .name=="MultiEdit")
       | .input.file_path // empty' "$1" 2>/dev/null \
     | grep -e '/handoffs/[^/]*\.md$' \
+    | grep -Fv '/.claude/handoffs/' \
     | awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' \
     | awk '!seen[$0]++' \
     | while IFS= read -r he_p; do [ -f "$he_p" ] && printf '%s\n' "$he_p"; done
@@ -540,7 +541,7 @@ if [ -n "$chain_handoffs" ]; then
 Now: before asking the user what they were working on, read the first document listed under \"kept by the previous session(s)\" with the seamless:restore skill;$neighbours Right after that, invoke the seamless:save skill once to load its rules."
 elif [ "$have_dir_lines" -eq 1 ]; then
   if [ -n "$prev_id" ]; then
-    why="the previous session on record kept no handoff document"
+    why="no handoff document could be matched to the previous session on record"
   else
     why="this session has no predecessor on record"
   fi
