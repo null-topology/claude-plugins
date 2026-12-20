@@ -103,9 +103,15 @@ describe_handoff_dir() {
   # file covers one day, so a much later mtime points to a reset. A file without front matter
   # (written before 0.5.0) spans its creation date to its mtime, and a frozen or done file is
   # normally edited after the day it covers; for those a gap is expected.
-  dh_newest=$(ls -t "$1"/*.md 2>/dev/null | head -1)
+  dh_dir=${1%/}
+  set --
+  for dh_file in "$dh_dir"/*.md; do
+    [ -f "$dh_file" ] && set -- "$@" "$dh_file"
+  done
+  dh_count=$#
+  [ "$dh_count" -gt 0 ] || return 0
+  dh_newest=$(ls -dt "$@" 2>/dev/null | head -1)
   [ -n "$dh_newest" ] || return 0
-  dh_count=$(ls "$1"/*.md 2>/dev/null | wc -l | tr -d ' ')
   dh_line="  $dh_newest (modified $(mtime_human "$dh_newest"); $dh_count file(s) in this directory)"
   dh_fm=$(awk '{sub(/\r$/,"")} NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit} NR>40{exit} NR>1' "$dh_newest" 2>/dev/null)
   dh_date=""
@@ -232,17 +238,28 @@ session_id=$(printf '%s' "$input" | json_str session_id)
 start_dir="${CLAUDE_PROJECT_DIR:-$hook_cwd}"
 [ -n "$start_dir" ] || start_dir="$PWD"
 
-# Resolve once for both the chain and discovery. Keep the root slash and leave internal
-# components untouched: the directory need not exist yet.
+# Resolve once for both the chain and discovery. Clean the joined path lexically:
+# the directory need not exist, and symlinks must not change the result.
 override=${SEAMLESS_HANDOFF_DIR:-}
 case "$override" in
   ''|/*) ;;
   '~'|'~/'*) override="$HOME${override#\~}" ;;
   *) override="${start_dir%/}/$override" ;;
 esac
-while [ "$override" != / ] && [ "${override%/}" != "$override" ]; do
-  override=${override%/}
-done
+if [ -n "$override" ]; then
+  remaining=$override/
+  override=""
+  while [ -n "$remaining" ]; do
+    segment=${remaining%%/*}
+    remaining=${remaining#*/}
+    case "$segment" in
+      ''|.) ;;
+      ..) override=${override%/*} ;;
+      *) override="$override/$segment" ;;
+    esac
+  done
+  override=${override:-/}
+fi
 
 config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 if [ -n "$transcript" ]; then

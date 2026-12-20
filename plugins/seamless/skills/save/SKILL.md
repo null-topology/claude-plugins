@@ -22,12 +22,15 @@ its subdirectories. Never derive the target from the shell's current directory a
 Create the directory if missing.
 
 **Fallback only when `Handoff location:` is absent:** run
-`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS SEAMLESS_HANDOFF_DIR` once. The startup directory
+`env | grep -E '^(AGENT_WORKING_DIR|SEAMLESS_ANCESTORS|SEAMLESS_HANDOFF_DIR)='` once.
+Read one `NAME=value` line per set variable. A missing name means unset. The startup directory
 is the `Startup directory:` line, else the primary working directory in the system prompt.
 
 0. **`SEAMLESS_HANDOFF_DIR` is non-empty:** write and search only there. Keep absolute paths,
    replace `~` in `~` or `~/...` with `$HOME`, and resolve other values relative to the startup
-   directory. Drop trailing slashes only. Skip the remaining fallback rules.
+   directory. Clean the joined path lexically: collapse repeated slashes, drop `.` segments,
+   remove the preceding segment for each `..` (`/..` stays `/`) and drop trailing slashes.
+   Do not resolve symlinks or consult the filesystem. Skip the remaining fallback rules.
 1. **`AGENT_WORKING_DIR` is non-empty:** write to `$AGENT_WORKING_DIR/workspace/handoffs/`,
    bind-mounted from the host, and search it first.
 2. **Otherwise** write to `<startup directory>/.seamless/handoffs/`.

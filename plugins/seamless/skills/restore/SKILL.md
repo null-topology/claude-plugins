@@ -68,8 +68,9 @@ directory)`, each line is a pointer to a handoff directory, not a candidate: it 
 newest file there, which may be a neighbour's or a frozen day. The hook lists directories in
 `Handoff search:` that contain documents. When that scope includes descendants, the hook scans
 up to seven levels deep, pruning the directories in the `find` command below.
-List the files in each directory the hook listed (`ls <dir>/*.md`) and describe each one by its
-front matter (`status`, `task`, `summary`, `next`) or, without front matter, by its H1. Those are
+List only regular `*.md` files directly in each directory the hook listed
+(`for f in "<dir>"/*.md; do [ -f "$f" ] && printf '%s\n' "$f"; done`). Describe each one
+by its front matter (`status`, `task`, `summary`, `next`) or, without it, by its H1. Those are
 the candidates for step 2. Without the chain, nothing ties any of them to this session: other
 sessions may be running in the same directory and keeping them.
 
@@ -78,12 +79,17 @@ in the scope named by `Handoff search:`. If it says one directory only, do not s
 subdirectories. If it includes descendants, use the `find` command below.
 
 **Fallback only when `Handoff location:` is absent:** run
-`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS SEAMLESS_HANDOFF_DIR` once. The startup directory
+`env | grep -E '^(AGENT_WORKING_DIR|SEAMLESS_ANCESTORS|SEAMLESS_HANDOFF_DIR)='` once.
+Read one `NAME=value` line per set variable. A missing name means unset. The startup directory
 is the `Startup directory:` line, else the primary working directory in the system prompt.
 
 If `SEAMLESS_HANDOFF_DIR` is non-empty, search only that directory. Keep absolute paths, replace
 `~` in `~` or `~/...` with `$HOME`, and resolve other values relative to the startup directory.
-Drop trailing slashes only. Otherwise, if neither startup source is available, use the first
+Clean the joined path lexically: collapse repeated slashes, drop `.` segments, remove the preceding
+segment for each `..` (`/..` stays `/`) and drop trailing slashes. Do not resolve symlinks or
+consult the filesystem.
+
+With no override, if neither startup source is available, use the first
 `cwd` in this session's transcript:
 `jq -r 'select(.cwd) | .cwd' ~/.claude/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl | head -1`.
 With no override, look for handoff files in:

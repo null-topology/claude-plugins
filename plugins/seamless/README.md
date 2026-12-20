@@ -205,11 +205,14 @@ or, if none are listed, asks you to confirm what to continue.
 ### Limiting the search to the startup directory
 
 To limit the default search, set `SEAMLESS_ANCESTORS=0` in the environment Claude Code runs in,
-or in the `env` block of your project or container settings. The hook and all three skills then skip directories above the
-startup directory (`CLAUDE_PROJECT_DIR`, otherwise the hook's `cwd`), even after a `cd`. They
-still search the startup directory, its descendants and the sandbox directory. The hook still
-lists files kept by previous sessions wherever they are. Unset, empty or any value other than
-`0` keeps the default ancestor search.
+or in the `env` block of your project or container settings. The hook and all three skills then
+skip directories above the startup directory (`CLAUDE_PROJECT_DIR`, otherwise the hook's `cwd`),
+even after a `cd`. They still search the startup directory, its descendants and the sandbox
+directory. An empty or unset value, or any value other than `0`, keeps the default ancestor search.
+
+This limit does not affect the chain. The hook recognises a predecessor's document directly in
+any directory named `handoffs` (except under `.claude/handoffs/`) or directly in the current
+session's `SEAMLESS_HANDOFF_DIR`.
 
 ### Giving a session its own handoff directory
 
@@ -221,20 +224,22 @@ SEAMLESS_HANDOFF_DIR=.seamless/handoffs/research claude
 ```
 
 Set `SEAMLESS_HANDOFF_DIR` in a launcher, the shell or the `env` block of your settings.
-Absolute paths work as written. The hook expands `~` and `~/...` using `$HOME` even in settings.
-Other paths are relative to the startup directory (`CLAUDE_PROJECT_DIR`, otherwise the hook's
-`cwd`). It strips trailing slashes but leaves the rest of the path alone.
+Use an absolute path or a path relative to the startup directory (`CLAUDE_PROJECT_DIR`, otherwise
+the hook's `cwd`). The hook expands `~` and `~/...` using `$HOME` even in settings. It collapses
+repeated slashes, drops `.` and trailing slashes, and removes the preceding segment for each `..`
+(`/..` stays `/`). It does this without resolving symlinks or consulting the filesystem.
 
 A non-empty value replaces both the project and sandbox locations. New tasks use that directory
 and only files directly in it are searched, regardless of `AGENT_WORKING_DIR` or
-`SEAMLESS_ANCESTORS`. The hook skips the old-directory notice. It still lists handoffs identified
-by the chain, including those outside the search, so an existing task can continue in place.
-Earlier files elsewhere are not moved or found by the directory scan. Move them yourself if you
-want them in the new directory. An empty or unset value keeps the defaults.
+`SEAMLESS_ANCESTORS`. The hook skips the old-directory notice. The chain rule above still applies:
+outside this directory, only files directly in a `handoffs` directory outside `.claude/handoffs/`
+qualify. Earlier files elsewhere are not moved or found by the directory scan. Move them yourself
+if you want them in the new directory. An empty or unset value keeps the defaults.
 
 The skills use the hook's two lines directly. Only if the context has no `Handoff location:`
 line (for example, after a mid-session install) does a skill run
-`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS SEAMLESS_HANDOFF_DIR` once to apply the same rules.
+`env | grep -E '^(AGENT_WORKING_DIR|SEAMLESS_ANCESTORS|SEAMLESS_HANDOFF_DIR)='` once.
+It reads one `NAME=value` line per set variable. A missing name means unset.
 
 ### Seeing what the model received
 
@@ -271,10 +276,8 @@ and `Handoff search:` immediately after this reminder:
 ```
 
 A summary may have dropped the rule, and a resumed session may predate the plugin; the sentence
-costs a few dozen tokens per resume. On `resume` the hook also lists the handoff documents the
-session's predecessors kept, when the chain knows any (see below): a resumed session has its
-context back, but it should keep updating the same document rather than start another. `fork`
-inherits the parent's context and gets nothing.
+costs a few dozen tokens per resume. On `resume` the hook also lists predecessors' documents
+that match the chain rule above. `fork` inherits the parent's context and gets nothing.
 
 On `resume` the status line also tells you what continuing will cost. Claude Code hands the hook
 how long the resumed transcript has been idle, how many tokens its context holds and whether the

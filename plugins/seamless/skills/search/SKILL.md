@@ -26,12 +26,15 @@ just its `*.md` files, not its subdirectories. If it includes descendants, use t
 command below without a depth limit.
 
 **Fallback only when `Handoff location:` is absent:** run
-`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS SEAMLESS_HANDOFF_DIR` once. The startup directory
+`env | grep -E '^(AGENT_WORKING_DIR|SEAMLESS_ANCESTORS|SEAMLESS_HANDOFF_DIR)='` once.
+Read one `NAME=value` line per set variable. A missing name means unset. The startup directory
 is the `Startup directory:` line, else the primary working directory in the system prompt.
 
 If `SEAMLESS_HANDOFF_DIR` is non-empty, search only that directory. Keep absolute paths, replace
 `~` in `~` or `~/...` with `$HOME`, and resolve other values relative to the startup directory.
-Drop trailing slashes only. Do not apply the defaults below.
+Clean the joined path lexically: collapse repeated slashes, drop `.` segments, remove the preceding
+segment for each `..` (`/..` stays `/`) and drop trailing slashes. Do not resolve symlinks or
+consult the filesystem. Do not apply the defaults below.
 
 With no override, if neither startup source is available, use the first `cwd` in this session's
 transcript. Include `$AGENT_WORKING_DIR/workspace/handoffs/` when
