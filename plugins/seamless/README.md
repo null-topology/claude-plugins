@@ -190,21 +190,24 @@ will do. If the chain names a handoff, the hook tells the session to run `/seaml
 first. Otherwise, when you refer to earlier work, the session asks which listed document applies
 or, if none are listed, asks you to confirm what to continue.
 
+### Limiting the search to the startup directory
+
+Set `SEAMLESS_ANCESTORS=0` in the environment Claude Code runs in, or in the `env` block of your
+project or container settings. The hook and all three skills then skip directories above the
+startup directory (`CLAUDE_PROJECT_DIR`, otherwise the hook's `cwd`), even after a `cd`. They
+still search the startup directory, its descendants and the sandbox directory. The hook still
+lists files kept by previous sessions wherever they are. Unset, empty or any value other than
+`0` keeps the default ancestor search.
+
 ### Seeing what the model received
 
 The status line is for you; the model gets only the context block, and you normally do not see
-it. Two ways to look at it:
+it. Three ways to look at it:
 
 - **Verbose mode.** Set `SEAMLESS_VERBOSE=1` in the environment Claude Code runs in (for example
   in the `env` block of `~/.claude/settings.json`) and the status line after each startup or
   `/clear` becomes the whole block, exactly as the model receives it. Off by default. Claude Code
   cuts a status line at 4000 characters, so a very long block loses its tail.
-- **Limit the search.** Set `SEAMLESS_ANCESTORS=0` in the environment Claude Code runs in or
-  in the `env` block of your project or container settings. The hook and all three skills skip
-  directories above the startup directory (`CLAUDE_PROJECT_DIR`, otherwise the hook's `cwd`),
-  even after a `cd`. They still search the startup directory, its descendants and the sandbox
-  directory. The hook still lists files kept by previous sessions wherever they are. Unset,
-  empty or any value other than `0` keeps the default ancestor search.
 - **The transcript.** Every session records what its hooks injected. This prints the block the
   newest session of the current project received:
 
