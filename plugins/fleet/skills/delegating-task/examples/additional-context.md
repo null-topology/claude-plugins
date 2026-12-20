@@ -7,7 +7,7 @@ Produce a read-only assessment of whether the current retry configuration matche
 Project: /workspace/billing. Design choice B is approved; selecting a different architecture is not delegated. The current config and the approved specification are the comparison sources. Historical notes describe prior work, not proof of current behavior.
 
 ## Scope Boundary
-Read /workspace/billing/config/retries.yaml and only the Additional Context materials and sections explicitly listed below. No mutations, deployment, external services or further delegation. In particular, do not update or rename the parent's handoff file and do not run a session-restore workflow merely to read it.
+Read /workspace/billing/config/retries.yaml and only the Additional Context materials and sections explicitly listed below. No mutations, deployment, external services or further delegation. In particular, do not edit the linked notes.
 
 ## Epistemic Boundary
 Report observed configuration and source references separately from inferred runtime consequences. Config inspection alone supports no runtime or globally complete claim. An unavailable required source blocks the comparison; an unavailable optional note is a disclosed limitation, not an automatic blocker.
@@ -26,7 +26,7 @@ Stop for missing required sources, material contradictions or a needed expansion
 ## Additional Context
 Read before the assessment:
 - /workspace/billing/docs/retry-spec.md — the approved requirements and exceptions, required in full.
-- /workspace/billing/.claude/handoffs/2026-09-21-retries.md — only Decisions and Known limitations; required context, read-only.
+- /workspace/billing/docs/retry-decisions.md — only Decisions and Known limitations; required context, read-only.
 Optional background:
 - /workspace/billing/research/retry-findings.md — prior hypotheses; useful but not required for completing the comparison.
 Inline context: choice A was discussed but rejected; the comparison target remains B. No requirement is delegated merely because it appears under Next steps in a linked note.
