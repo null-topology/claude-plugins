@@ -80,4 +80,4 @@ installed by strangers, so the rules below are about shipping something others c
 
 ## Local files
 
-- `.claude/` at the repository root is ignored. Session handoffs, plans and notes stay local.
+- `.claude/` and `.seamless/` at the repository root are ignored. Session handoffs, plans and notes stay local.
