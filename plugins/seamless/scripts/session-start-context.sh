@@ -331,7 +331,7 @@ if [ "$source" = "resume" ] || [ "$source" = "compact" ]; then
     cache_note=$(cache_status)
     [ -n "$cache_note" ] && msg="seamless: resume; $cache_note The session is asked to load the save skill before working on."
   fi
-  ctx="[seamless] seamless is installed: before any further work, invoke the seamless:save skill once to load its rules, and keep the handoff living."
+  ctx="[seamless] Before any further work, invoke the seamless:save skill once to load its rules on when to write."
   # A resumed session has its context back, but the handoff documents its predecessors kept are
   # the ones it should go on updating; a compacted session already knows them.
   if [ "$source" = "resume" ] && [ -n "$chain_handoffs" ]; then
@@ -358,26 +358,30 @@ prev=""
 
 handoff_dirs=""
 # Inside a sandboxed agent container the save skill writes to $AGENT_WORKING_DIR/workspace/handoffs
-# (bind-mounted from the host), which is not a .claude/handoffs directory.
+# (bind-mounted from the host), which is not a .seamless/handoffs directory.
 if [ -n "${AGENT_WORKING_DIR:-}" ] && [ -d "$AGENT_WORKING_DIR/workspace/handoffs" ]; then
   handoff_dirs="$AGENT_WORKING_DIR/workspace/handoffs"
 fi
-[ -d "$start_dir/.claude/handoffs" ] && handoff_dirs="$handoff_dirs
-$start_dir/.claude/handoffs"
+[ -d "$start_dir/.seamless/handoffs" ] && handoff_dirs="$handoff_dirs
+$start_dir/.seamless/handoffs"
 
-parent=$(dirname "$start_dir")
-while [ "$parent" != "/" ] && [ "$parent" != "$HOME" ] && [ "$parent" != "$(dirname "$parent")" ]; do
-  [ -d "$parent/.claude/handoffs" ] && handoff_dirs="$handoff_dirs
-$parent/.claude/handoffs"
-  parent=$(dirname "$parent")
-done
+ancestor_scope=""
+if [ "${SEAMLESS_ANCESTORS:-}" != 0 ]; then
+  ancestor_scope=" or its ancestors"
+  parent=$(dirname "$start_dir")
+  while [ "$parent" != "/" ] && [ "$parent" != "$HOME" ] && [ "$parent" != "$(dirname "$parent")" ]; do
+    [ -d "$parent/.seamless/handoffs" ] && handoff_dirs="$handoff_dirs
+$parent/.seamless/handoffs"
+    parent=$(dirname "$parent")
+  done
+fi
 
 found_dirs=$(find "$start_dir" -maxdepth 7 \
   \( -name .git -o -name node_modules -o -name worktrees -o -name .worktrees -o -name .terraform -o -name vendor \) -prune \
-  -o -type d -path '*/.claude/handoffs' -print 2>/dev/null | sort)
+  -o -type d -path '*/.seamless/handoffs' -print 2>/dev/null | sort)
 while IFS= read -r d; do
   [ -n "$d" ] || continue
-  [ "$d" = "$start_dir/.claude/handoffs" ] && continue
+  [ "$d" = "$start_dir/.seamless/handoffs" ] && continue
   handoff_dirs="$handoff_dirs
 $d"
 done <<EOF_FOUND
@@ -533,7 +537,7 @@ if [ -n "$chain_handoffs" ]; then
     neighbours=" it is the document even though it lies outside the directories scanned for the per-directory list."
   fi
   ctx="$ctx
-Now: before asking the user what they were working on, read the first document listed under \"kept by the previous session(s)\" with the seamless:restore skill;$neighbours Right after that, invoke the seamless:save skill once, even though there is nothing to write yet: that loads its rules (where the document lives, how it is named, when and what to write) into this session, which has not read them. Without that step the document gets edited by guesswork."
+Now: before asking the user what they were working on, read the first document listed under \"kept by the previous session(s)\" with the seamless:restore skill;$neighbours Right after that, invoke the seamless:save skill once to load its rules."
 elif [ "$have_dir_lines" -eq 1 ]; then
   if [ -n "$prev_id" ]; then
     why="the previous session on record kept no handoff document"
@@ -541,15 +545,15 @@ elif [ "$have_dir_lines" -eq 1 ]; then
     why="this session has no predecessor on record"
   fi
   ctx="$ctx
-Now: $why, so none of the documents listed is known to be this session's, and other sessions may be working on them. Do not restore one on your own: if the user refers to earlier work, ask which document applies and restore only that one with the seamless:restore skill. Before any work, invoke the seamless:save skill once, even though there is nothing to write yet: that loads its rules (where the document lives, how it is named, when and what to write) into this session, which has not read them. Without that step the document gets edited by guesswork."
+Now: $why, so none of the documents listed is known to be this session's, and other sessions may be working on them. Do not restore one on your own: if the user refers to earlier work, ask which document applies and restore only that one with the seamless:restore skill."
 else
   ctx="$ctx
-Handoff documents: none found under the startup directory or its ancestors.
-Now: if the user continues earlier work, use the lines above to form a hypothesis and confirm it with one precise question; once the scope is clear, create the handoff with the seamless:save skill."
+Handoff documents: none found under the startup directory$ancestor_scope.
+Now: if the user continues earlier work, use the lines above to form a hypothesis and confirm it with one precise question."
 fi
 
 ctx="$ctx
-Standing rule: the user relies on this plugin to /clear at any moment without losing the thread. Keep a living handoff document: as soon as a non-trivial task has a clear scope, invoke the seamless:save skill to create it, and update it after each finished block of work, decision or blocker — not after every command. Before a long unattended step, note how to resume it. Never create or edit a handoff document in a session that has not invoked the seamless:save skill: the skill holds the rules, and this block does not repeat them."
+Standing rule: keep a living handoff. Before any work, invoke the seamless:save skill once if not already loaded in this session. Follow its rules on when to write; loading them is not an update."
 
 # One visible line for the user (additionalContext goes to the model only), so it is obvious that
 # the mechanism fired and that the session is waiting for a message. systemMessage is a top-level
@@ -574,6 +578,16 @@ else
 fi
 if [ "$have_jq" -eq 0 ]; then
   msg="$msg jq is not installed: previous-session details unavailable (brew install jq / apt install jq)."
+fi
+
+# Check only for the presence of old files at startup; never list or open them.
+if [ -d "$start_dir/.claude/handoffs" ]; then
+  for legacy in "$start_dir/.claude/handoffs/"*.md; do
+    [ -f "$legacy" ] || continue
+    msg="$msg
+seamless 0.6.0 does not read .claude/handoffs/ in the startup directory. Move it to .seamless/handoffs/ (README: Upgrading from 0.5)."
+    break
+  done
 fi
 
 # SEAMLESS_VERBOSE=1 shows the user the whole block the model receives, for debugging. The UI

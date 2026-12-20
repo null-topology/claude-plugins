@@ -52,7 +52,7 @@ esac
 
 [ -f "$marker" ] && exit 0
 
-ctx="[seamless] seamless is installed: before any further work, invoke the seamless:save skill once to load its rules, and keep the handoff living."
+ctx="[seamless] Before any further work, invoke the seamless:save skill once to load its rules on when to write."
 
 mkdir -p "$data_dir/onboarded" 2>/dev/null && : > "$marker" 2>/dev/null
 

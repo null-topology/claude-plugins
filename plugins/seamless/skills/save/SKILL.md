@@ -1,15 +1,14 @@
 ---
 name: save
-description: Write or update the handoff document that lets a fresh session continue this work after /clear, a compaction or a restart. Invoke it once before starting, continuing or resuming any work in a session that has not invoked it yet, so its rules are loaded. Then use it as soon as a non-trivial task has a clear scope, again after each finished block of work, when a decision is taken or a blocker appears, and whenever the user says they are about to clear, stop, pause or hand the work over.
+description: Keep a handoff so a fresh session can continue after /clear, a compaction or a restart. Invoke once before starting, continuing or resuming work if not yet loaded in this session. Follow “When to write” below, including when the user is about to clear, stop, pause or hand the work over.
 argument-hint: "[what the next session should focus on]"
 ---
 
 Write the state of the current work into a handoff document, so that a session with no memory of
 this conversation can continue without asking the user what was going on.
 
-The document is **living**: it is created early and edited in place as the work proceeds. It is
-not a summary written at the end, because the end may never come — the user may `/clear` at any
-moment, and the point of this skill is that doing so costs nothing.
+The document is **living**: create it early and edit it in place. It holds what matters for
+continuing, not a log of steps. See “When to write” below.
 
 A task keeps **one file per day**: the day's file is edited in place that day, and the first
 update on a later day rolls the task over to a new file (see "Rollover" below). Five tasks in one
@@ -24,14 +23,14 @@ shell drifts as commands `cd` around, and a handoff written into a random subdir
    sandboxed agent container whose `$AGENT_WORKING_DIR/workspace/` is bind-mounted from the host.
    Write to `$AGENT_WORKING_DIR/workspace/handoffs/`. Anything left in the container's temp
    directory dies with the container, which is exactly the moment a handoff is needed most.
-2. **Otherwise** write to `<startup directory>/.claude/handoffs/`. The startup directory is, in
+2. **Otherwise** write to `<startup directory>/.seamless/handoffs/`. The startup directory is, in
    order of preference:
    - the `Startup directory:` line of the session-start context injected by this plugin's hook;
    - the primary working directory stated in the system prompt;
    - the first `cwd` recorded in this session's transcript:
      `jq -r 'select(.cwd) | .cwd' ~/.claude/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl | head -1`.
 3. **A sub-project may own its handoff.** If the work is confined to one service or package below
-   the startup directory and that directory already has its own `.claude/handoffs/`, update the
+   the startup directory and that directory already has its own `.seamless/handoffs/`, update the
    document there. A handoff below the startup directory is normal, not a mistake.
 
 Create the directory if it is missing. Never write the document to the OS temp directory.
@@ -47,9 +46,12 @@ changes from one file to the next.
 Before creating a file, look for the task's existing handoff in every handoff directory, not
 only in today's target: the ones the session-start context lists (under "kept by the previous
 session(s)" and "newest per directory"), and the ones step 1 of `seamless:restore` enumerates
-(the sandbox directory, `.claude/handoffs/` in the startup directory, its ancestors below `$HOME`
-and its descendants). A task's files stay in the directory where it started (the startup
-directory of an earlier session, a sub-project's `.claude/handoffs/`, the sandbox directory),
+(the sandbox directory, `.seamless/handoffs/` in the startup directory, its ancestors below `$HOME`
+and its descendants). Check `printenv SEAMLESS_ANCESTORS`: only an exact `0` skips the ancestor
+search. Still consider files listed by the chain, wherever they are.
+
+A task's files stay in the directory where it started (the startup
+directory of an earlier session, a sub-project's `.seamless/handoffs/`, the sandbox directory),
 so the match can be in any of them. A match is the same `task` key in the front matter, the same
 ticket key or slug in the filename, or, for files without front matter, the same topic under any
 naming. Continue that task, today's file or a rollover from its latest one, instead of starting
@@ -175,24 +177,22 @@ and write the new file with the full contract.
 
 ## When to write
 
-- **Invoked before any work, at the start of a session or right after `seamless:restore`:** the
-  plugin's hooks ask for this so that the rules above and below are in this session's context
-  before it ever edits the document. If nothing has changed since the document was last updated,
-  or no task has a scope yet, write nothing: say which document you will keep updating, or that
-  none exists yet, and carry on with the work. Loading the rules is not an update and does not
-  trigger a rollover. Update it only if the restore already revealed something the document does
-  not hold (a step the previous session finished after its last update, a fact the code
-  contradicts).
+- **Loading** these rules or restoring a handoff is not an update and does not trigger a
+  rollover. Say which document you will keep, or that none exists yet. Apply the same test
+  below to anything the restore uncovered.
 - **Create** the document as soon as the scope of a non-trivial task is clear: perimeter and
   access (accounts, profiles, contexts, hosts, ids), the user's decisions so far, the plan.
-- **Update** it once per finished block of work, not after every command: a change applied, a
-  service rolled, a decision taken, a blocker that hands a step to the user. Record the result and
-  any new identifiers (instance, pipeline, job, commit). Check the date before the update; roll
-  over when the latest file's `date` is before today.
+- **Update** when a fresh session with the handoff, the repository and the hook's hints would
+  still miss something that matters or have to repeat costly work. Save it then: a decision and
+  why, a change applied to a live system (a deploy, a migration, a live config change) and its
+  identifiers, a hard-won result and its identifiers, a blocker or a change of next action. The hook may
+  show a last prompt, a reply or a few actions, and edited paths; these clues can disappear.
+  Skip routine edits, checks and finished blocks the next session can reconstruct. Fold related
+  changes into one update. Follow “Rollover” above when an update is due.
 - Before a block that will run long unattended, add an "in progress, resume like this" note
   **before** starting it.
-- When the user says they are about to clear, stop or pause, bring the document fully up to date
-  and report its path.
+- When the user says they are about to clear, stop, pause or hand the work over, bring the
+  document up to date and report its path. If already current, just report the path.
 
 ## What to write
 

@@ -66,8 +66,9 @@ in the per-directory list below it is not necessarily yours.
 **No chain, but a per-directory list.** If the context lists only `Handoff documents (newest per
 directory)`, each line is a pointer to a handoff directory, not a candidate: it names only the
 newest file there, which may be a neighbour's or a frozen day. It was built at startup from the
-real filesystem and covers the startup directory, its ancestors below `$HOME`, the sandbox
-directory, and descendants up to 7 levels deep outside the pruned directories (`.git`,
+real filesystem and covers the startup directory, its ancestors below `$HOME` (unless
+`SEAMLESS_ANCESTORS=0`), the sandbox directory, and descendants up to 7 levels deep outside
+the pruned directories (`.git`,
 `node_modules`, `worktrees`, `.worktrees`, `.terraform`, `vendor`). List the handoff files in
 each of those directories (`ls <dir>/*.md`) and describe each one by its front matter (`status`,
 `task`, `summary`, `next`) or, without front matter, by its H1. Those are the candidates for
@@ -82,13 +83,14 @@ look for handoff files (`*.md`) in:
 
 - `$AGENT_WORKING_DIR/workspace/handoffs/`, when `AGENT_WORKING_DIR` is set (a sandboxed agent
   container, where `seamless:save` writes);
-- `<startup dir>/.claude/handoffs/`;
-- `.claude/handoffs/` in its ancestors, stopping before `$HOME`;
-- `.claude/handoffs/` in its descendants:
+- `<startup dir>/.seamless/handoffs/`;
+- `.seamless/handoffs/` in its ancestors, stopping before `$HOME`, unless
+  `printenv SEAMLESS_ANCESTORS` prints exactly `0`;
+- `.seamless/handoffs/` in its descendants:
 
   ```sh
   find <startup dir> \( -name .git -o -name node_modules -o -name worktrees -o -name .worktrees \
-    -o -name .terraform -o -name vendor \) -prune -o -type d -path '*/.claude/handoffs' -print
+    -o -name .terraform -o -name vendor \) -prune -o -type d -path '*/.seamless/handoffs' -print
   ```
 
 Describe every file found as above.
@@ -151,17 +153,17 @@ Do not rename the file, even when it has the older `handoff-<slug>-<YYYY-MM-DD>.
 rename belongs to `seamless:save`, which writes the new path with Write before it removes the old
 one, so that the transcript records the surviving path for the next session.
 
-Then report, briefly: what the work is, where it stopped, what is already proven, what is open and
-whose step it is. Continue from the document's next action. Treat facts it marks as verified as
+Check any later progress the hook suggests against the work itself before repeating a step.
+Report briefly what the work is, where it stopped, what is proven, what is open and whose step
+it is. Continue from the next action still pending. Treat facts the document marks as verified as
 verified, and decisions it marks as taken as taken — do not re-derive or reopen them. When the
 document and the code disagree, the code wins; say what differs.
 
-Keep the document living: update it with the `seamless:save` skill as the work proceeds. If its
-`date` is before today, the first update rolls it over to today's file.
+Follow `seamless:save` on when to update. If the document's `date` is before today, the first
+update rolls it over to today's file.
 
 ## 5. When there is no handoff
 
 Use what the session-start context offers — the previous session's last prompt and the files it
 edited most recently — to form a hypothesis, and confirm it with the user in one precise question
-rather than an open "what were we working on". Once the scope is clear, create a handoff with
-`seamless:save` so the next `/clear` resumes from it.
+rather than an open "what were we working on". Follow `seamless:save` on when to create a handoff.

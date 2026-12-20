@@ -23,15 +23,15 @@ the answer, or to add what they lack (decisions, dead ends, whose step was open)
 Resolve the startup directory as `seamless:restore` does (the `Startup directory:` line of the
 session-start context, else the primary working directory in the system prompt, else the first
 `cwd` in this session's transcript). Inside a sandboxed agent container (`AGENT_WORKING_DIR` set)
-include `$AGENT_WORKING_DIR/workspace/handoffs/`. Then collect every `.claude/handoffs/` in:
+include `$AGENT_WORKING_DIR/workspace/handoffs/`. Then collect every `.seamless/handoffs/` in:
 
 - the startup directory itself;
-- its ancestors, stopping before `$HOME`;
+- its ancestors, stopping before `$HOME`, unless `printenv SEAMLESS_ANCESTORS` prints exactly `0`;
 - its descendants:
 
   ```sh
   find <startup dir> \( -name .git -o -name node_modules -o -name worktrees -o -name .worktrees \
-    -o -name .terraform -o -name vendor \) -prune -o -type d -path '*/.claude/handoffs' -print
+    -o -name .terraform -o -name vendor \) -prune -o -type d -path '*/.seamless/handoffs' -print
   ```
 
 ## 3. Three passes, in order of cost

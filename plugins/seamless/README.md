@@ -19,9 +19,8 @@ prompt cache for that conversation has expired. Now every option is bad:
 - **Run `/clear`** and it costs nothing. But the fresh session knows nothing and opens with
   "what were we working on?", and you retype the state from memory.
 
-This plugin makes the third option the obvious one. Because a handoff document is kept alive
-while you work, and because the fresh session gets the previous one's context injected before
-your first message, `/clear` stops being a loss. Two things follow:
+The handoff keeps the state that matters. After `/clear`, the hook can also give the fresh
+session clues to check recent progress. A small step may need checking again. Two things follow:
 
 1. **Big sessions on a cold cache are no longer a trap.** Come back after a break, `/clear`,
    say "go on", and the work continues from the handoff. No compaction over cold tokens.
@@ -37,8 +36,8 @@ settings.
 
 This plugin closes the gap from both sides:
 
-- **`/seamless:save`** keeps a living handoff document in the project (`.claude/handoffs/`),
-  created as soon as a task has a scope and updated after each finished block of work.
+- **`/seamless:save`** keeps a living handoff document in the project (`.seamless/handoffs/`),
+  created once a non-trivial task is clear and updated for what a fresh session would miss.
 - **`/seamless:restore`** reads that document in a fresh session and continues from it.
 - **`/seamless:search`** answers questions about past work ("what did we work on a week ago",
   "which tasks touched billing") from the handoff documents, when no better source holds the
@@ -98,6 +97,48 @@ claude plugin update seamless@null-topology
 
 Then `/reload-plugins` in a running session, or restart `claude`.
 
+### Upgrading from 0.5
+
+Close all sessions using the affected directories first: an old session can write to the old
+location again. Version 0.6.0 does not read or move your old handoffs. Set `root` to the absolute
+path of the tree to check and list the old directories:
+
+```sh
+find "$root" -type d -path '*/.claude/handoffs' -print
+```
+
+For each result, set `d` to the absolute directory path **before** `/.claude/handoffs` and run
+this block. It moves the whole directory when the target is absent. Otherwise it checks all
+names before moving anything; resolve any reported conflict yourself and retry.
+
+```sh
+sh -c '
+  set -e
+  case "$1" in /*) ;; *) printf "Set d to an absolute path.\n" >&2; exit 1 ;; esac
+  old="$1/.claude/handoffs"
+  new="$1/.seamless/handoffs"
+  mkdir -p "$1/.seamless"
+  if [ ! -e "$new" ] && [ ! -L "$new" ]; then
+    mv "$old" "$new"
+  else
+    test -d "$new"
+    for entry in "$old"/* "$old"/.[!.]* "$old"/..?*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      target="$new/${entry##*/}"
+      if [ -e "$target" ] || [ -L "$target" ]; then
+        printf "Name conflict: %s\n" "$target" >&2
+        exit 1
+      fi
+    done
+    for entry in "$old"/* "$old"/.[!.]* "$old"/..?*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      mv "$entry" "$new/"
+    done
+    rmdir "$old"
+  fi
+' sh "$d"
+```
+
 ## What the hook injects
 
 ```
@@ -108,14 +149,14 @@ Last prompt of the previous session: add the lock to the sentry stack …
 Last message of the previous session (its turn was completed):
 Lock added and applied; the plan is clean. Left for you: decide whether the dormant stack …
 Recently edited in the previous session (most recent first):
-  /path/to/project/.claude/handoffs/2026-09-15-handoff-plugin.md
+  /path/to/project/.seamless/handoffs/2026-09-15-handoff-plugin.md
   /path/to/project/services/analytics/.infrastructure/locals.tf
 Handoff documents kept by the previous session(s) (nearest session first; the first one is the document to read):
-  /path/to/project/.claude/handoffs/2026-09-15-handoff-plugin.md
+  /path/to/project/.seamless/handoffs/2026-09-15-handoff-plugin.md
 Handoff documents (newest per directory, absolute paths):
-  /path/to/project/.claude/handoffs/2026-09-15-sentry-lock.md (modified 2026-09-15 17:20; 3 file(s) in this directory)
-Now: before asking the user what they were working on, read the first document listed under "kept by the previous session(s)" with the seamless:restore skill; other sessions may be running in this directory, so a newer file in the per-directory list is not necessarily this session's. Right after that, invoke the seamless:save skill once, even though there is nothing to write yet: that loads its rules …
-Standing rule: the user relies on this plugin to /clear at any moment without losing the thread. Keep a living handoff document: … Never create or edit a handoff document in a session that has not invoked the seamless:save skill …
+  /path/to/project/.seamless/handoffs/2026-09-15-sentry-lock.md (modified 2026-09-15 17:20; 3 file(s) in this directory)
+Now: before asking the user what they were working on, read the first document listed under "kept by the previous session(s)" with the seamless:restore skill; other sessions may be running in this directory, so a newer file in the per-directory list is not necessarily this session's. Right after that, invoke the seamless:save skill once to load its rules.
+Standing rule: keep a living handoff. Before any work, invoke the seamless:save skill once if not already loaded in this session. Follow its rules on when to write; loading them is not an update.
 ```
 
 The previous session's last message is quoted only when that message actually ended a turn
@@ -151,6 +192,12 @@ it. Two ways to look at it:
   in the `env` block of `~/.claude/settings.json`) and the status line after each startup or
   `/clear` becomes the whole block, exactly as the model receives it. Off by default. Claude Code
   cuts a status line at 4000 characters, so a very long block loses its tail.
+- **Limit the search.** Set `SEAMLESS_ANCESTORS=0` in the environment Claude Code runs in or
+  in the `env` block of your project or container settings. The hook and all three skills skip
+  directories above the startup directory (`CLAUDE_PROJECT_DIR`, otherwise the hook's `cwd`),
+  even after a `cd`. They still search the startup directory, its descendants and the sandbox
+  directory. The hook still lists files kept by previous sessions wherever they are. Unset,
+  empty or any value other than `0` keeps the default ancestor search.
 - **The transcript.** Every session records what its hooks injected. This prints the block the
   newest session of the current project received:
 
@@ -172,7 +219,7 @@ The full block is built on `startup` and `clear` only. `resume` brings the conte
 and `compact` keeps the same session with a summary, so on those two the hook says one sentence:
 
 ```
-[seamless] seamless is installed: before any further work, invoke the seamless:save skill once to load its rules, and keep the handoff living.
+[seamless] Before any further work, invoke the seamless:save skill once to load its rules on when to write.
 ```
 
 A summary may have dropped the rule, and a resumed session may predate the plugin; the sentence
@@ -241,9 +288,15 @@ directory, is what the new session is told to read. The per-directory list stays
 
 ## Handoff documents
 
-Location: `<startup directory>/.claude/handoffs/`. A sub-project below the startup directory may
-hold its own; when more than one directory has candidates, `restore` asks which one applies rather
-than guessing.
+Location: `<startup directory>/.seamless/handoffs/`. Outside the protected `.claude` directory,
+a handoff write is an ordinary project edit. In a working directory, `acceptEdits` approves it
+automatically, as does auto mode without the classifier. Default mode still asks; `dontAsk`
+follows your permission rules.
+
+The hook lists the sandbox directory first when present, then the startup directory, its
+ancestors below `$HOME` (unless `SEAMLESS_ANCESTORS=0`), then descendants sorted by path.
+Each project directory contributes only its `.seamless/handoffs/`. A sub-project can keep its
+own handoffs; when several candidates fit, `restore` asks which one applies rather than guessing.
 
 Naming: `<YYYY-MM-DD>-<TICKET>-<slug>.md`, or `<YYYY-MM-DD>-<slug>.md` without a ticket. Date first
 so `ls` sorts chronologically. The date is the day the file covers; the ticket key and the slug
@@ -332,13 +385,17 @@ to be checked against the present. It answers questions; continuing a task is `r
 
 Inside a sandboxed agent container (`AGENT_WORKING_DIR` set) the document goes to
 `$AGENT_WORKING_DIR/workspace/handoffs/`, which is bind-mounted from the host and survives the
-container. The hook lists that directory next to the `.claude/handoffs/` ones, and `restore` and
+container. The hook lists that directory next to the `.seamless/handoffs/` ones, and `restore` and
 `search` look there too.
 
-Whether `.claude/handoffs/` is committed or ignored is your call per repository; the plugin does
-not touch `.gitignore`.
+Whether `.seamless/` is committed or ignored is your call; a rule that ignores `.claude/` does
+not cover it. The plugin does not touch `.gitignore`.
 
 ## Known limits
+
+- **Protected paths.** If the handoff directory itself is inside a protected path (for example,
+  a startup directory or ancestor inside `~/.claude`), every write still gets the approval
+  check. The plugin does not change it.
 
 - **Parallel sessions in one project.** The chain keeps them apart: `/clear` links through a
   bridge keyed to the process, a resume through the session id. A new session in a busy
@@ -370,6 +427,8 @@ plugins/seamless/
     ├── save/SKILL.md                 /seamless:save
     ├── restore/SKILL.md              /seamless:restore
     └── search/SKILL.md               /seamless:search
+
+<startup dir>/.seamless/handoffs/     project handoff documents
 
 ~/.claude/plugins/data/seamless-<marketplace>/
 ├── bridge/<key>=<session id>         left by /clear, consumed by the next start in the same process
