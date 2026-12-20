@@ -68,11 +68,11 @@ directory)`, each line is a pointer to a handoff directory, not a candidate: it 
 newest file there, which may be a neighbour's or a frozen day. The hook lists directories in
 `Handoff search:` that contain documents. When that scope includes descendants, the hook scans
 up to seven levels deep, pruning the directories in the `find` command below.
-List only regular `*.md` files directly in each directory the hook listed
-(`for f in "<dir>"/*.md; do [ -f "$f" ] && printf '%s\n' "$f"; done`). Describe each one
-by its front matter (`status`, `task`, `summary`, `next`) or, without it, by its H1. Those are
-the candidates for step 2. Without the chain, nothing ties any of them to this session: other
-sessions may be running in the same directory and keeping them.
+List the `*.md` files directly in each directory the hook listed (`ls -dp <dir>/*.md`) and skip
+any entry that ends in `/`, a directory. Describe each file by its front matter (`status`,
+`task`, `summary`, `next`) or, without it, by its H1. Those are the candidates for step 2.
+Without the chain, nothing ties any of them to this session: other sessions may be running in
+the same directory and keeping them.
 
 **No list.** `Handoff location:` names the directory for new documents. Look for `*.md` only
 in the scope named by `Handoff search:`. If it says one directory only, do not search its
@@ -89,8 +89,8 @@ Clean the joined path lexically: collapse repeated slashes, drop `.` segments, r
 segment for each `..` (`/..` stays `/`) and drop trailing slashes. Do not resolve symlinks or
 consult the filesystem.
 
-With no override, if neither startup source is available, use the first
-`cwd` in this session's transcript:
+With no override, if neither startup source is available, use the first `cwd` in this session's
+transcript:
 `jq -r 'select(.cwd) | .cwd' ~/.claude/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl | head -1`.
 With no override, look for handoff files in:
 
