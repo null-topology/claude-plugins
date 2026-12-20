@@ -74,17 +74,22 @@ front matter (`status`, `task`, `summary`, `next`) or, without front matter, by 
 the candidates for step 2. Without the chain, nothing ties any of them to this session: other
 sessions may be running in the same directory and keeping them.
 
-**No list.** Otherwise resolve the startup directory (the `Startup directory:` line of that
+**No list.** Take the new document directory from `Handoff location:` and the search scope
+from `Handoff search:` in the seamless session-start context. Only if that context has no
+`Handoff location:` line, run `printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS` once and apply
+the rules below.
+
+Resolve the startup directory (the `Startup directory:` line of that
 context, else the primary working directory in the system prompt, else the first `cwd` in this
 session's transcript:
 `jq -r 'select(.cwd) | .cwd' ~/.claude/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl | head -1`) and
 look for handoff files (`*.md`) in:
 
-- `$AGENT_WORKING_DIR/workspace/handoffs/`, when `AGENT_WORKING_DIR` is set (a sandboxed agent
-  container, where `seamless:save` writes);
+- `$AGENT_WORKING_DIR/workspace/handoffs/`, when `AGENT_WORKING_DIR` is non-empty (a sandboxed
+  agent container, where `seamless:save` writes);
 - `<startup dir>/.seamless/handoffs/`;
-- `.seamless/handoffs/` in its ancestors, stopping before `$HOME`, unless
-  `printenv SEAMLESS_ANCESTORS` prints exactly `0`;
+- `.seamless/handoffs/` in its ancestors, stopping before `$HOME`, unless `Handoff search:`
+  excludes them (in the fallback, `SEAMLESS_ANCESTORS` is exactly `0`);
 - `.seamless/handoffs/` in its descendants:
 
   ```sh

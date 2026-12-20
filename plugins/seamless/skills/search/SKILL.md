@@ -20,13 +20,20 @@ the answer, or to add what they lack (decisions, dead ends, whose step was open)
 
 ## 2. Locate the handoff directories
 
+Take the new document directory from `Handoff location:` and the search scope from
+`Handoff search:` in the seamless session-start context. Only if that context has no
+`Handoff location:` line, run `printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS` once and apply
+the rules below.
+
 Resolve the startup directory as `seamless:restore` does (the `Startup directory:` line of the
 session-start context, else the primary working directory in the system prompt, else the first
-`cwd` in this session's transcript). Inside a sandboxed agent container (`AGENT_WORKING_DIR` set)
-include `$AGENT_WORKING_DIR/workspace/handoffs/`. Then collect every `.seamless/handoffs/` in:
+`cwd` in this session's transcript). Inside a sandboxed agent container (`AGENT_WORKING_DIR`
+non-empty) include `$AGENT_WORKING_DIR/workspace/handoffs/`. Then collect every
+`.seamless/handoffs/` in:
 
 - the startup directory itself;
-- its ancestors, stopping before `$HOME`, unless `printenv SEAMLESS_ANCESTORS` prints exactly `0`;
+- its ancestors, stopping before `$HOME`, unless `Handoff search:` excludes them (in the fallback,
+  `SEAMLESS_ANCESTORS` is exactly `0`);
 - its descendants:
 
   ```sh

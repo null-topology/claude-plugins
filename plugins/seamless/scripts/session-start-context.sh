@@ -1,7 +1,8 @@
 #!/bin/sh
 # SessionStart hook for the seamless plugin. POSIX sh: runs under dash, ash, bash and zsh.
 #
-# On "resume" and "compact" it says one sentence: load the save skill before working on. The
+# Every source gets the handoff location and search scope. On "resume" and "compact" the hook
+# also reminds the session to load the save skill before working on. The
 # resumed or compacted session has its context already; the sentence only makes sure the rules
 # of the save skill get loaded, since a summary may have dropped them or the session may predate
 # the plugin. Whatever the source, it records the session in onboarded/<session id> under the
@@ -323,6 +324,22 @@ emit() {
   return 0
 }
 
+# Name the target even when it does not exist yet. Only discovery needs a directory on disk.
+project_handoffs="$start_dir/.seamless/handoffs"
+sandbox_handoffs=""
+search_dirs="$project_handoffs, .seamless/handoffs in the descendants of $start_dir"
+if [ -n "${AGENT_WORKING_DIR:-}" ]; then
+  sandbox_handoffs="$AGENT_WORKING_DIR/workspace/handoffs"
+  search_dirs="$sandbox_handoffs, $search_dirs"
+fi
+if [ "${SEAMLESS_ANCESTORS:-}" = 0 ]; then
+  search_dirs="$search_dirs, not in its ancestors (SEAMLESS_ANCESTORS=0)."
+else
+  search_dirs="$search_dirs, and in its ancestors below \$HOME."
+fi
+handoff_context="Handoff location: ${sandbox_handoffs:-$project_handoffs} (seamless:save writes new handoff documents here)
+Handoff search: $search_dirs"
+
 if [ "$source" = "resume" ] || [ "$source" = "compact" ]; then
   msg="seamless: $source; the session is asked to load the save skill before working on."
   # On resume Claude Code also reports how stale the prompt cache is. Once it has gone cold the
@@ -333,6 +350,8 @@ if [ "$source" = "resume" ] || [ "$source" = "compact" ]; then
     [ -n "$cache_note" ] && msg="seamless: resume; $cache_note The session is asked to load the save skill before working on."
   fi
   ctx="[seamless] Before any further work, invoke the seamless:save skill once to load its rules on when to write."
+  ctx="$ctx
+$handoff_context"
   # A resumed session has its context back, but the handoff documents its predecessors kept are
   # the ones it should go on updating; a compacted session already knows them.
   if [ "$source" = "resume" ] && [ -n "$chain_handoffs" ]; then
@@ -360,11 +379,9 @@ prev=""
 handoff_dirs=""
 # Inside a sandboxed agent container the save skill writes to $AGENT_WORKING_DIR/workspace/handoffs
 # (bind-mounted from the host), which is not a .seamless/handoffs directory.
-if [ -n "${AGENT_WORKING_DIR:-}" ] && [ -d "$AGENT_WORKING_DIR/workspace/handoffs" ]; then
-  handoff_dirs="$AGENT_WORKING_DIR/workspace/handoffs"
-fi
-[ -d "$start_dir/.seamless/handoffs" ] && handoff_dirs="$handoff_dirs
-$start_dir/.seamless/handoffs"
+[ -d "$sandbox_handoffs" ] && handoff_dirs="$sandbox_handoffs"
+[ -d "$project_handoffs" ] && handoff_dirs="$handoff_dirs
+$project_handoffs"
 
 ancestor_scope=""
 if [ "${SEAMLESS_ANCESTORS:-}" != 0 ]; then
@@ -398,7 +415,8 @@ else
   ctx="[seamless] New session. What is on record for this project at start:"
 fi
 ctx="$ctx
-Startup directory: $start_dir"
+Startup directory: $start_dir
+$handoff_context"
 
 if [ -n "$prev" ]; then
   ctx="$ctx

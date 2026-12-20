@@ -19,7 +19,11 @@ day give five files; one task over seven days gives seven. Older files stay as h
 Resolve the target directory explicitly. Never derive it from the shell's current directory; the
 shell drifts as commands `cd` around, and a handoff written into a random subdirectory is lost.
 
-1. **`AGENT_WORKING_DIR` is set** (check with `printenv AGENT_WORKING_DIR`): you are inside a
+Take the target for new documents from `Handoff location:` and the search scope from
+`Handoff search:` in the seamless session-start context. Only if it has no `Handoff location:`
+line, run `printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS` once and apply the rules below.
+
+1. **`AGENT_WORKING_DIR` is non-empty**: you are inside a
    sandboxed agent container whose `$AGENT_WORKING_DIR/workspace/` is bind-mounted from the host.
    Write to `$AGENT_WORKING_DIR/workspace/handoffs/`. Anything left in the container's temp
    directory dies with the container, which is exactly the moment a handoff is needed most.
@@ -47,8 +51,8 @@ Before creating a file, look for the task's existing handoff in every handoff di
 only in today's target: the ones the session-start context lists (under "kept by the previous
 session(s)" and "newest per directory"), and the ones step 1 of `seamless:restore` enumerates
 (the sandbox directory, `.seamless/handoffs/` in the startup directory, its ancestors below `$HOME`
-and its descendants). Check `printenv SEAMLESS_ANCESTORS`: only an exact `0` skips the ancestor
-search. Still consider files listed by the chain, wherever they are.
+and its descendants). Follow `Handoff search:` for ancestors; in the fallback, only an exact `0`
+for `SEAMLESS_ANCESTORS` skips them. Still consider files listed by the chain, wherever they are.
 
 A task's files stay in the directory where it started (the startup
 directory of an earlier session, a sub-project's `.seamless/handoffs/`, the sandbox directory),

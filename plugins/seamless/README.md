@@ -50,8 +50,8 @@ This plugin closes the gap from both sides:
   most recently, and the handoff documents it and its predecessors kept. That is usually enough to
   resume without a question, even when no handoff was written, and it means nothing has to be
   added to `CLAUDE.md`. A new session (`startup`) has no predecessor, and none is guessed. On
-  `resume` and `compact` the same hook says one sentence: load the save skill before working on;
-  on `resume` it adds the predecessors' handoffs.
+  `resume` and `compact` the same hook reminds the session to load the save skill and gives it
+  the handoff location and search scope; on `resume` it adds the predecessors' handoffs.
 - A **`SessionEnd` hook** runs on `/clear` and leaves a bridge from the session that just ended
   to the one that replaces it, keyed to the process they share. Several sessions in one directory
   never get each other's context (see "Which session was the previous one" below).
@@ -149,6 +149,8 @@ sh -c '
 ```
 [seamless] This session replaces one the user just cleared. Context recovered:
 Startup directory: /path/to/project
+Handoff location: /path/to/project/.seamless/handoffs (seamless:save writes new handoff documents here)
+Handoff search: /path/to/project/.seamless/handoffs, .seamless/handoffs in the descendants of /path/to/project, and in its ancestors below $HOME.
 Previous session: 6cdafa28-… — the session that was just cleared (last activity 2026-09-15 17:22)
 Last prompt of the previous session: add the lock to the sentry stack …
 Last message of the previous session (its turn was completed):
@@ -163,6 +165,10 @@ Handoff documents (newest per directory, absolute paths):
 Now: before asking the user what they were working on, read the first document listed under "kept by the previous session(s)" with the seamless:restore skill; other sessions may be running in this directory, so a newer file in the per-directory list is not necessarily this session's. Right after that, invoke the seamless:save skill once to load its rules.
 Standing rule: keep a living handoff. Before any work, invoke the seamless:save skill once if not already loaded in this session. Follow its rules on when to write; loading them is not an update.
 ```
+
+`Handoff location:` names the directory for new documents, even before it exists. `Handoff search:`
+gives the scope for finding existing ones. When `AGENT_WORKING_DIR` is non-empty, the sandbox's
+`$AGENT_WORKING_DIR/workspace/handoffs` is the write location and comes first in the search.
 
 The previous session's last message is quoted only when that message actually ended a turn
 (`stop_reason: end_turn`): then it is the agent's own closing summary of where things stand. If
@@ -199,6 +205,11 @@ still search the startup directory, its descendants and the sandbox directory. T
 lists files kept by previous sessions wherever they are. Unset, empty or any value other than
 `0` keeps the default ancestor search.
 
+The hook reads both variables. `Handoff search:` tells the skills whether to include ancestors;
+`Handoff location:` still names the same directory for new handoffs. Only if the context has no
+`Handoff location:` line (for example, after a mid-session install) does a skill run
+`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS` once to apply those rules itself.
+
 ### Seeing what the model received
 
 The status line is for you; the model gets only the context block, and you normally do not see
@@ -223,10 +234,11 @@ it. Three ways to look at it:
 
 The hook reads only the transcripts of the sessions the chain names, so context from a
 neighbouring session or another project never leaks into this one. A session with no predecessor
-on record gets no previous-session lines, only the handoff list and the standing rule.
+on record gets no details from earlier sessions.
 
 The full block is built on `startup` and `clear` only. `resume` brings the context back by itself
-and `compact` keeps the same session with a summary, so on those two the hook says one sentence:
+and `compact` keeps the same session with a summary. On both, the hook puts `Handoff location:`
+and `Handoff search:` immediately after this reminder:
 
 ```
 [seamless] Before any further work, invoke the seamless:save skill once to load its rules on when to write.
