@@ -208,9 +208,11 @@ handoffs_edited() {
   jq -r 'select(.type=="assistant") | .message.content[]? | select(.type=="tool_use")
       | select(.name=="Write" or .name=="Edit" or .name=="MultiEdit")
       | .input.file_path // empty' "$1" 2>/dev/null \
-    | grep -e '/handoffs/[^/]*\.md$' \
-    | grep -Fv '/.claude/handoffs/' \
-    | awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' \
+    | HANDOFF_PREFIX="${override:+${override%/}/}" awk '
+        BEGIN { prefix = ENVIRON["HANDOFF_PREFIX"] }
+        (prefix != "" && index($0, prefix) == 1 && substr($0, length(prefix)+1) ~ /^[^\/]*\.md$/) ||
+        (/\/handoffs\/[^\/]*\.md$/ && !index($0, "/.claude/handoffs/")) { a[++n] = $0 }
+        END { for (i = n; i > 0; i--) print a[i] }' \
     | awk '!seen[$0]++' \
     | while IFS= read -r he_p; do [ -f "$he_p" ] && printf '%s\n' "$he_p"; done
 }
@@ -229,6 +231,18 @@ session_id=$(printf '%s' "$input" | json_str session_id)
 
 start_dir="${CLAUDE_PROJECT_DIR:-$hook_cwd}"
 [ -n "$start_dir" ] || start_dir="$PWD"
+
+# Resolve once for both the chain and discovery. Keep the root slash and leave internal
+# components untouched: the directory need not exist yet.
+override=${SEAMLESS_HANDOFF_DIR:-}
+case "$override" in
+  ''|/*) ;;
+  '~'|'~/'*) override="$HOME${override#\~}" ;;
+  *) override="${start_dir%/}/$override" ;;
+esac
+while [ "$override" != / ] && [ "${override%/}" != "$override" ]; do
+  override=${override%/}
+done
 
 config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 if [ -n "$transcript" ]; then
@@ -325,20 +339,25 @@ emit() {
 }
 
 # Name the target even when it does not exist yet. Only discovery needs a directory on disk.
-project_handoffs="$start_dir/.seamless/handoffs"
-sandbox_handoffs=""
-search_dirs="$project_handoffs, .seamless/handoffs in the descendants of $start_dir"
-if [ -n "${AGENT_WORKING_DIR:-}" ]; then
-  sandbox_handoffs="$AGENT_WORKING_DIR/workspace/handoffs"
-  search_dirs="$sandbox_handoffs, $search_dirs"
-fi
-if [ "${SEAMLESS_ANCESTORS:-}" = 0 ]; then
-  search_dirs="$search_dirs, not in its ancestors (SEAMLESS_ANCESTORS=0)."
+if [ -n "$override" ]; then
+  handoff_context="Handoff location: $override (set by SEAMLESS_HANDOFF_DIR; seamless:save writes new handoff documents here)
+Handoff search: $override only (SEAMLESS_HANDOFF_DIR is set)."
 else
-  search_dirs="$search_dirs, and in its ancestors below \$HOME."
-fi
-handoff_context="Handoff location: ${sandbox_handoffs:-$project_handoffs} (seamless:save writes new handoff documents here)
+  project_handoffs="$start_dir/.seamless/handoffs"
+  sandbox_handoffs=""
+  search_dirs="$project_handoffs, .seamless/handoffs in the descendants of $start_dir"
+  if [ -n "${AGENT_WORKING_DIR:-}" ]; then
+    sandbox_handoffs="$AGENT_WORKING_DIR/workspace/handoffs"
+    search_dirs="$sandbox_handoffs, $search_dirs"
+  fi
+  if [ "${SEAMLESS_ANCESTORS:-}" = 0 ]; then
+    search_dirs="$search_dirs, not in its ancestors (SEAMLESS_ANCESTORS=0)."
+  else
+    search_dirs="$search_dirs, and in its ancestors below \$HOME."
+  fi
+  handoff_context="Handoff location: ${sandbox_handoffs:-$project_handoffs} (seamless:save writes new handoff documents here)
 Handoff search: $search_dirs"
+fi
 
 if [ "$source" = "resume" ] || [ "$source" = "compact" ]; then
   msg="seamless: $source; the session is asked to load the save skill before working on."
@@ -374,38 +393,42 @@ fi
 prev=""
 [ -n "$prev_id" ] && prev=$(transcript_of "$prev_id")
 
-# --- handoff directories: sandbox, startup dir, ancestors below $HOME, descendants -----------------
+# --- handoff directories: the override alone, or the default search -------------------------------
 
 handoff_dirs=""
-# Inside a sandboxed agent container the save skill writes to $AGENT_WORKING_DIR/workspace/handoffs
-# (bind-mounted from the host), which is not a .seamless/handoffs directory.
-[ -d "$sandbox_handoffs" ] && handoff_dirs="$sandbox_handoffs"
-[ -d "$project_handoffs" ] && handoff_dirs="$handoff_dirs
+if [ -n "$override" ]; then
+  [ -d "$override" ] && handoff_dirs="$override"
+  search_scope="in $override (SEAMLESS_HANDOFF_DIR)"
+else
+  # The sandbox's bind-mounted directory comes before the project directories.
+  [ -d "$sandbox_handoffs" ] && handoff_dirs="$sandbox_handoffs"
+  [ -d "$project_handoffs" ] && handoff_dirs="$handoff_dirs
 $project_handoffs"
 
-ancestor_scope=""
-if [ "${SEAMLESS_ANCESTORS:-}" != 0 ]; then
-  ancestor_scope=" or its ancestors"
-  parent=$(dirname "$start_dir")
-  while [ "$parent" != "/" ] && [ "$parent" != "$HOME" ] && [ "$parent" != "$(dirname "$parent")" ]; do
-    [ -d "$parent/.seamless/handoffs" ] && handoff_dirs="$handoff_dirs
+  search_scope="under the startup directory"
+  if [ "${SEAMLESS_ANCESTORS:-}" != 0 ]; then
+    search_scope="$search_scope or its ancestors"
+    parent=$(dirname "$start_dir")
+    while [ "$parent" != "/" ] && [ "$parent" != "$HOME" ] && [ "$parent" != "$(dirname "$parent")" ]; do
+      [ -d "$parent/.seamless/handoffs" ] && handoff_dirs="$handoff_dirs
 $parent/.seamless/handoffs"
-    parent=$(dirname "$parent")
-  done
-fi
+      parent=$(dirname "$parent")
+    done
+  fi
 
-found_dirs=$(find "$start_dir" -maxdepth 7 \
-  \( -name .git -o -name node_modules -o -name worktrees -o -name .worktrees -o -name .terraform -o -name vendor \) -prune \
-  -o -type d -path '*/.seamless/handoffs' -print 2>/dev/null | sort)
-while IFS= read -r d; do
-  [ -n "$d" ] || continue
-  [ "$d" = "$start_dir/.seamless/handoffs" ] && continue
-  handoff_dirs="$handoff_dirs
+  found_dirs=$(find "$start_dir" -maxdepth 7 \
+    \( -name .git -o -name node_modules -o -name worktrees -o -name .worktrees -o -name .terraform -o -name vendor \) -prune \
+    -o -type d -path '*/.seamless/handoffs' -print 2>/dev/null | sort)
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    [ "$d" = "$project_handoffs" ] && continue
+    handoff_dirs="$handoff_dirs
 $d"
-done <<EOF_FOUND
+  done <<EOF_FOUND
 $found_dirs
 EOF_FOUND
-handoff_dirs=$(printf '%s\n' "$handoff_dirs" | awk 'NF && !seen[$0]++')
+  handoff_dirs=$(printf '%s\n' "$handoff_dirs" | awk 'NF && !seen[$0]++')
+fi
 
 # --- assemble ------------------------------------------------------------------------------------
 
@@ -567,7 +590,7 @@ elif [ "$have_dir_lines" -eq 1 ]; then
 Now: $why, so none of the documents listed is known to be this session's, and other sessions may be working on them. Do not restore one on your own: if the user refers to earlier work, ask which document applies and restore only that one with the seamless:restore skill."
 else
   ctx="$ctx
-Handoff documents: none found under the startup directory$ancestor_scope.
+Handoff documents: none found $search_scope.
 Now: if the user continues earlier work, use the lines above to form a hypothesis and confirm it with one precise question."
 fi
 
@@ -599,8 +622,8 @@ if [ "$have_jq" -eq 0 ]; then
   msg="$msg jq is not installed: previous-session details unavailable (brew install jq / apt install jq)."
 fi
 
-# Check only for the presence of old files at startup; never list or open them.
-if [ -d "$start_dir/.claude/handoffs" ]; then
+# Only the default search warns about old files in the startup directory.
+if [ -z "$override" ] && [ -d "$start_dir/.claude/handoffs" ]; then
   for legacy in "$start_dir/.claude/handoffs/"*.md; do
     [ -f "$legacy" ] || continue
     msg="$msg

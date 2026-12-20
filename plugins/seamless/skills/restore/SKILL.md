@@ -65,31 +65,32 @@ in the per-directory list below it is not necessarily yours.
 
 **No chain, but a per-directory list.** If the context lists only `Handoff documents (newest per
 directory)`, each line is a pointer to a handoff directory, not a candidate: it names only the
-newest file there, which may be a neighbour's or a frozen day. It was built at startup from the
-real filesystem and covers the startup directory, its ancestors below `$HOME` (unless
-`SEAMLESS_ANCESTORS=0`), the sandbox directory, and descendants up to 7 levels deep outside
-the pruned directories (`.git`, `node_modules`, `worktrees`, `.worktrees`, `.terraform`, `vendor`).
-List the handoff files in each of those directories (`ls <dir>/*.md`) and describe each one by its
+newest file there, which may be a neighbour's or a frozen day. The hook lists directories in
+`Handoff search:` that contain documents. When that scope includes descendants, the hook scans
+up to seven levels deep, pruning the directories in the `find` command below.
+List the files in each directory the hook listed (`ls <dir>/*.md`) and describe each one by its
 front matter (`status`, `task`, `summary`, `next`) or, without front matter, by its H1. Those are
 the candidates for step 2. Without the chain, nothing ties any of them to this session: other
 sessions may be running in the same directory and keeping them.
 
-**No list.** Take the new document directory from `Handoff location:` and the search scope
-from `Handoff search:` in the seamless session-start context. Only if that context has no
-`Handoff location:` line, run `printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS` once and apply
-the rules below.
+**No list.** `Handoff location:` names the directory for new documents. Look for `*.md` only
+in the scope named by `Handoff search:`. If it says one directory only, do not search its
+subdirectories. If it includes descendants, use the `find` command below.
 
-Resolve the startup directory (the `Startup directory:` line of that
-context, else the primary working directory in the system prompt, else the first `cwd` in this
-session's transcript:
-`jq -r 'select(.cwd) | .cwd' ~/.claude/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl | head -1`) and
-look for handoff files (`*.md`) in:
+**Fallback only when `Handoff location:` is absent:** run
+`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS SEAMLESS_HANDOFF_DIR` once. The startup directory
+is the `Startup directory:` line, else the primary working directory in the system prompt.
 
-- `$AGENT_WORKING_DIR/workspace/handoffs/`, when `AGENT_WORKING_DIR` is non-empty (a sandboxed
-  agent container, where `seamless:save` writes);
+If `SEAMLESS_HANDOFF_DIR` is non-empty, search only that directory. Keep absolute paths, replace
+`~` in `~` or `~/...` with `$HOME`, and resolve other values relative to the startup directory.
+Drop trailing slashes only. Otherwise, if neither startup source is available, use the first
+`cwd` in this session's transcript:
+`jq -r 'select(.cwd) | .cwd' ~/.claude/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl | head -1`.
+With no override, look for handoff files in:
+
+- `$AGENT_WORKING_DIR/workspace/handoffs/`, when `AGENT_WORKING_DIR` is non-empty;
 - `<startup dir>/.seamless/handoffs/`;
-- `.seamless/handoffs/` in its ancestors, stopping before `$HOME`, unless `Handoff search:`
-  excludes them (in the fallback, `SEAMLESS_ANCESTORS` is exactly `0`);
+- `.seamless/handoffs/` in its ancestors below `$HOME`, unless `SEAMLESS_ANCESTORS` is exactly `0`;
 - `.seamless/handoffs/` in its descendants:
 
   ```sh

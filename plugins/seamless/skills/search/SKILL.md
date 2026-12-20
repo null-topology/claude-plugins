@@ -20,20 +20,25 @@ the answer, or to add what they lack (decisions, dead ends, whose step was open)
 
 ## 2. Locate the handoff directories
 
-Take the new document directory from `Handoff location:` and the search scope from
-`Handoff search:` in the seamless session-start context. Only if that context has no
-`Handoff location:` line, run `printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS` once and apply
-the rules below.
+`Handoff location:` names the directory for new documents. Search only the scope named by
+`Handoff search:` in the seamless session-start context. If it says one directory only, scan
+just its `*.md` files, not its subdirectories. If it includes descendants, use the `find`
+command below without a depth limit.
 
-Resolve the startup directory as `seamless:restore` does (the `Startup directory:` line of the
-session-start context, else the primary working directory in the system prompt, else the first
-`cwd` in this session's transcript). Inside a sandboxed agent container (`AGENT_WORKING_DIR`
-non-empty) include `$AGENT_WORKING_DIR/workspace/handoffs/`. Then collect every
-`.seamless/handoffs/` in:
+**Fallback only when `Handoff location:` is absent:** run
+`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS SEAMLESS_HANDOFF_DIR` once. The startup directory
+is the `Startup directory:` line, else the primary working directory in the system prompt.
+
+If `SEAMLESS_HANDOFF_DIR` is non-empty, search only that directory. Keep absolute paths, replace
+`~` in `~` or `~/...` with `$HOME`, and resolve other values relative to the startup directory.
+Drop trailing slashes only. Do not apply the defaults below.
+
+With no override, if neither startup source is available, use the first `cwd` in this session's
+transcript. Include `$AGENT_WORKING_DIR/workspace/handoffs/` when
+`AGENT_WORKING_DIR` is non-empty, then collect every `.seamless/handoffs/` in:
 
 - the startup directory itself;
-- its ancestors, stopping before `$HOME`, unless `Handoff search:` excludes them (in the fallback,
-  `SEAMLESS_ANCESTORS` is exactly `0`);
+- its ancestors, stopping before `$HOME`, unless `SEAMLESS_ANCESTORS` is exactly `0`;
 - its descendants:
 
   ```sh

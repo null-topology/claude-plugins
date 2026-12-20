@@ -37,7 +37,7 @@ settings.
 
 This plugin closes the gap from both sides:
 
-- **`/seamless:save`** keeps a living handoff document in the project (`.seamless/handoffs/`),
+- **`/seamless:save`** keeps a living handoff document (`.seamless/handoffs/` by default),
   created once a non-trivial task is clear and updated for what a fresh session would miss.
 - **`/seamless:restore`** reads that document in a fresh session and continues from it.
 - **`/seamless:search`** answers questions about past work ("what did we work on a week ago",
@@ -101,8 +101,8 @@ Then `/reload-plugins` in a running session, or restart `claude`.
 ### Upgrading from 0.5
 
 Close all sessions using the affected directories first: an old session can write to the old
-location again. Version 0.6.0 does not read or move your old handoffs. Set `root` to the absolute
-path of the tree to check and list the old directories:
+location again. By default, version 0.6.0 does not read or move your old handoffs. Set `root` to
+the absolute path of the tree to check and list the old directories:
 
 ```sh
 find -H "$root" \( -type d -o -type l \) -path '*/.claude/handoffs' -print
@@ -167,8 +167,14 @@ Standing rule: keep a living handoff. Before any work, invoke the seamless:save 
 ```
 
 `Handoff location:` names the directory for new documents, even before it exists. `Handoff search:`
-gives the scope for finding existing ones. When `AGENT_WORKING_DIR` is non-empty, the sandbox's
-`$AGENT_WORKING_DIR/workspace/handoffs` is the write location and comes first in the search.
+gives the scope for finding existing ones. By default a non-empty `AGENT_WORKING_DIR` puts
+`$AGENT_WORKING_DIR/workspace/handoffs` first in the search and makes it the write location.
+With `SEAMLESS_HANDOFF_DIR=.seamless/handoffs/review`, the two lines instead read:
+
+```
+Handoff location: /path/to/project/.seamless/handoffs/review (set by SEAMLESS_HANDOFF_DIR; seamless:save writes new handoff documents here)
+Handoff search: /path/to/project/.seamless/handoffs/review only (SEAMLESS_HANDOFF_DIR is set).
+```
 
 The previous session's last message is quoted only when that message actually ended a turn
 (`stop_reason: end_turn`): then it is the agent's own closing summary of where things stand. If
@@ -198,17 +204,37 @@ or, if none are listed, asks you to confirm what to continue.
 
 ### Limiting the search to the startup directory
 
-Set `SEAMLESS_ANCESTORS=0` in the environment Claude Code runs in, or in the `env` block of your
-project or container settings. The hook and all three skills then skip directories above the
+To limit the default search, set `SEAMLESS_ANCESTORS=0` in the environment Claude Code runs in,
+or in the `env` block of your project or container settings. The hook and all three skills then skip directories above the
 startup directory (`CLAUDE_PROJECT_DIR`, otherwise the hook's `cwd`), even after a `cd`. They
 still search the startup directory, its descendants and the sandbox directory. The hook still
 lists files kept by previous sessions wherever they are. Unset, empty or any value other than
 `0` keeps the default ancestor search.
 
-The hook reads both variables. `Handoff search:` tells the skills whether to include ancestors;
-`Handoff location:` still names the same directory for new handoffs. Only if the context has no
-`Handoff location:` line (for example, after a mid-session install) does a skill run
-`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS` once to apply those rules itself.
+### Giving a session its own handoff directory
+
+To keep two roles in one project separate, start each from the same directory in its own shell:
+
+```sh
+SEAMLESS_HANDOFF_DIR=.seamless/handoffs/review claude
+SEAMLESS_HANDOFF_DIR=.seamless/handoffs/research claude
+```
+
+Set `SEAMLESS_HANDOFF_DIR` in a launcher, the shell or the `env` block of your settings.
+Absolute paths work as written. The hook expands `~` and `~/...` using `$HOME` even in settings.
+Other paths are relative to the startup directory (`CLAUDE_PROJECT_DIR`, otherwise the hook's
+`cwd`). It strips trailing slashes but leaves the rest of the path alone.
+
+A non-empty value replaces both the project and sandbox locations. New tasks use that directory
+and only files directly in it are searched, regardless of `AGENT_WORKING_DIR` or
+`SEAMLESS_ANCESTORS`. The hook skips the old-directory notice. It still lists handoffs identified
+by the chain, including those outside the search, so an existing task can continue in place.
+Earlier files elsewhere are not moved or found by the directory scan. Move them yourself if you
+want them in the new directory. An empty or unset value keeps the defaults.
+
+The skills use the hook's two lines directly. Only if the context has no `Handoff location:`
+line (for example, after a mid-session install) does a skill run
+`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS SEAMLESS_HANDOFF_DIR` once to apply the same rules.
 
 ### Seeing what the model received
 
@@ -310,13 +336,14 @@ directory, is what the new session is told to read. The per-directory list stays
 
 ## Handoff documents
 
-Location: `<startup directory>/.seamless/handoffs/`. Outside the protected `.claude` directory,
-a handoff write is an ordinary project edit. In a working directory, `acceptEdits` approves it
+Default project location: `<startup directory>/.seamless/handoffs/`. Outside the protected
+`.claude` directory, a handoff write is an ordinary project edit. In a working directory,
+`acceptEdits` approves it
 automatically, as does auto mode without the classifier. Default mode still asks; `dontAsk`
 follows your permission rules.
 
-The hook lists the sandbox directory first when present, then the startup directory, its
-ancestors below `$HOME` (unless `SEAMLESS_ANCESTORS=0`), then descendants sorted by path.
+By default the hook lists the sandbox directory first when present, then the startup directory,
+its ancestors below `$HOME` (unless `SEAMLESS_ANCESTORS=0`), then descendants sorted by path.
 Each project directory contributes only its `.seamless/handoffs/`. A sub-project can keep its
 own handoffs; when several candidates fit, `restore` asks which one applies rather than guessing.
 
@@ -393,7 +420,8 @@ scans (for example under a pruned `.worktrees`), and it says "none found" only w
 are empty.
 
 Search: `/seamless:search` looks for past work in the same directories `restore` scans on its
-own, with no limit on the depth of descendants (the hook's list stops at seven levels). It matches
+own. When descendants are in scope, it searches them without a depth limit (the hook's list
+stops at seven levels). It matches
 file names first (date range, ticket key, slug words), then reads only the front matter, then
 only the headings, and finally just the sections it needs, walking a task's days through
 `previous` and `next`. Each pass decides what is read first, not what is dropped: when the earlier
@@ -406,10 +434,10 @@ against the key lines alone, not against the path prefix. It
 reports findings as `path:line` and treats a handoff as what its session believed at the time,
 to be checked against the present. It answers questions; continuing a task is `restore`'s job.
 
-Inside a sandboxed agent container (`AGENT_WORKING_DIR` set) the document goes to
+Inside a sandboxed agent container (`AGENT_WORKING_DIR` set) the default location is
 `$AGENT_WORKING_DIR/workspace/handoffs/`, which is bind-mounted from the host and survives the
-container. The hook lists that directory next to the `.seamless/handoffs/` ones, and `restore` and
-`search` look there too.
+container. Unless `SEAMLESS_HANDOFF_DIR` overrides it, the hook lists that directory alongside
+the `.seamless/handoffs/` ones, and `restore` and `search` look there too.
 
 Whether `.seamless/` is committed or ignored is your call; a rule that ignores `.claude/` does
 not cover it. The plugin does not touch `.gitignore`.
@@ -451,7 +479,8 @@ plugins/seamless/
     ├── restore/SKILL.md              /seamless:restore
     └── search/SKILL.md               /seamless:search
 
-<startup dir>/.seamless/handoffs/     project handoff documents
+<startup dir>/.seamless/handoffs/     default project handoff documents
+$SEAMLESS_HANDOFF_DIR/                optional session directory instead of project or sandbox
 
 ~/.claude/plugins/data/seamless-<marketplace>/
 ├── bridge/<key>=<session id>         left by /clear, consumed by the next start in the same process

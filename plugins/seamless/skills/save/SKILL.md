@@ -16,28 +16,25 @@ day give five files; one task over seven days gives seven. Older files stay as h
 
 ## Where the document lives
 
-Resolve the target directory explicitly. Never derive it from the shell's current directory; the
-shell drifts as commands `cd` around, and a handoff written into a random subdirectory is lost.
+Use `Handoff location:` in the seamless session-start context for new documents and
+`Handoff search:` for finding existing ones. If it names one directory only, do not search
+its subdirectories. Never derive the target from the shell's current directory after a `cd`.
+Create the directory if missing.
 
-Take the target for new documents from `Handoff location:` and the search scope from
-`Handoff search:` in the seamless session-start context. Only if it has no `Handoff location:`
-line, run `printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS` once and apply the rules below.
+**Fallback only when `Handoff location:` is absent:** run
+`printenv AGENT_WORKING_DIR SEAMLESS_ANCESTORS SEAMLESS_HANDOFF_DIR` once. The startup directory
+is the `Startup directory:` line, else the primary working directory in the system prompt.
 
-1. **`AGENT_WORKING_DIR` is non-empty**: you are inside a
-   sandboxed agent container whose `$AGENT_WORKING_DIR/workspace/` is bind-mounted from the host.
-   Write to `$AGENT_WORKING_DIR/workspace/handoffs/`. Anything left in the container's temp
-   directory dies with the container, which is exactly the moment a handoff is needed most.
-2. **Otherwise** write to `<startup directory>/.seamless/handoffs/`. The startup directory is, in
-   order of preference:
-   - the `Startup directory:` line of the session-start context injected by this plugin's hook;
-   - the primary working directory stated in the system prompt;
-   - the first `cwd` recorded in this session's transcript:
-     `jq -r 'select(.cwd) | .cwd' ~/.claude/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl | head -1`.
-3. **A sub-project may own its handoff.** If the work is confined to one service or package below
-   the startup directory and that directory already has its own `.seamless/handoffs/`, update the
-   document there. A handoff below the startup directory is normal, not a mistake.
-
-Create the directory if it is missing. Never write the document to the OS temp directory.
+0. **`SEAMLESS_HANDOFF_DIR` is non-empty:** write and search only there. Keep absolute paths,
+   replace `~` in `~` or `~/...` with `$HOME`, and resolve other values relative to the startup
+   directory. Drop trailing slashes only. Skip the remaining fallback rules.
+1. **`AGENT_WORKING_DIR` is non-empty:** write to `$AGENT_WORKING_DIR/workspace/handoffs/`,
+   bind-mounted from the host, and search it first.
+2. **Otherwise** write to `<startup directory>/.seamless/handoffs/`.
+3. In both 1 and 2, search `.seamless/handoffs/` in the startup directory, its ancestors below
+   `$HOME` (unless `SEAMLESS_ANCESTORS` is exactly `0`) and its descendants. For these defaults,
+   if neither startup source is available, use the session transcript's first `cwd`:
+   `jq -r 'select(.cwd) | .cwd' ~/.claude/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl | head -1`.
 
 ## How the file is named
 
@@ -47,20 +44,16 @@ covers** (local date, `date +%F`) and equals the `date` key of its front matter.
 ticket key when there is one, stay the same for every daily file of the task; only the date
 changes from one file to the next.
 
-Before creating a file, look for the task's existing handoff in every handoff directory, not
-only in today's target: the ones the session-start context lists (under "kept by the previous
-session(s)" and "newest per directory"), and the ones step 1 of `seamless:restore` enumerates
-(the sandbox directory, `.seamless/handoffs/` in the startup directory, its ancestors below `$HOME`
-and its descendants). Follow `Handoff search:` for ancestors; in the fallback, only an exact `0`
-for `SEAMLESS_ANCESTORS` skips them. Still consider files listed by the chain, wherever they are.
+Before creating a file, look for the task's existing handoff only in the `Handoff search:` scope
+(or its fallback above) and among the files the chain lists as "kept by", wherever they are.
+Use the descendant scan in step 1 of `seamless:restore` only if the scope includes descendants.
+Only then may a sub-project own its handoff: if the work is confined to one service or package
+with its own handoff directory in scope, use that directory for its new task.
 
-A task's files stay in the directory where it started (the startup
-directory of an earlier session, a sub-project's `.seamless/handoffs/`, the sandbox directory),
-so the match can be in any of them. A match is the same `task` key in the front matter, the same
-ticket key or slug in the filename, or, for files without front matter, the same topic under any
-naming. Continue that task, today's file or a rollover from its latest one, instead of starting
-a parallel one, and do it in the directory of the match: it overrides the target the rules above
-resolve to today. Only a task with no match anywhere starts in today's target directory.
+A task's files stay in the directory where it started. A match is the same `task` key in the
+front matter, the same ticket key or slug in the filename, or, for files without front matter,
+the same topic under any naming. Continue that task in the directory of the match, editing today's
+file or rolling over from its latest one. Only an unmatched task starts in today's target.
 
 Write and edit handoff documents with the Write and Edit tools, not through shell commands: the
 session-start hook finds the documents a session kept by reading those tool calls in its
