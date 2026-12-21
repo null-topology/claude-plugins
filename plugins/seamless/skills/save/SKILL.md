@@ -63,6 +63,9 @@ session-start hook finds the documents a session kept by reading those tool call
 transcript, and keeps only the paths that still exist. A file created any other way is not
 listed for the next session, and neither is a file renamed after its last Write or Edit.
 
+Never create, edit, rename or remove `index.tsv`, or run a command to rebuild it. Hooks maintain
+it. Write the handoff itself as usual.
+
 **Files in the older `handoff-<slug>-<YYYY-MM-DD>.md` form** are renamed by this skill, one at a
 time, and only when this session is about to edit that file anyway (an update on the day it
 covers, or the freeze of a rollover). The new name is `<YYYY-MM-DD>-<slug>.md`, keeping a ticket
@@ -95,7 +98,7 @@ matter and find its way through a large one by its headings alone.
 
 ```yaml
 ---
-task: payment-retries             # stable slug, shared by all daily files of the task
+task: payment-retries
 ticket: ABC-123                   # when there is one
 date: 2026-09-16                  # the day this file covers; equals the filename date
 started: 2026-09-14               # first day of the task
@@ -107,10 +110,22 @@ key_points:                       # optional: a few facts worth seeing without o
   - alerting on exhausted retries still open
 repos: [services/payments]        # optional: paths or URLs of the perimeter
 tags: [payments, worker]          # optional
+related: [retry-metrics, queue-drain]  # optional, other task slugs
 ---
 ```
 
-- `summary` is one line: what the task is and where it stands. Rewrite it on every update.
+- `task` is a stable slug, shared by all daily files of the task. Put no comment on the `task` or
+  `summary` line: the index keeps everything after the colon.
+- `summary` is one line of at most 1,000 characters: what the task is and where it stands. Put
+  what matters most first, because the index may show only the beginning. Rewrite it on each
+  ordinary update. Do not edit older longer summaries just to meet this limit.
+- `related` is optional. List stable `task` slugs of other tasks in this handoff directory whose
+  work directly informs, depends on or blocks this task. Use `[retry-metrics, queue-drain]` or an
+  indented YAML list. Add a link only when the connection is established; do not infer one from
+  shared words. Omit the key when there are none. Use each slug once, never this task, a path or a
+  daily filename. Keep relevant links on rollover; do not edit another task to add a backlink.
+  `previous` and `next` still name days of this task only. Keep the closing `---` within the first
+  39 lines, so a later freeze can add `next`.
 - `key_points` is optional: a short YAML list of the facts a reader filtering by front matter
   should see (decisions, results, what is still open). Keep it to a few items and keep it current.
 - `previous` and `next` hold file names in the same directory, not paths. `next` names the

@@ -31,9 +31,12 @@
 # rule) still works.
 #
 # It reads only the current project's transcript directory (and, for a session id from the
-# chain, that session's own transcript), so context from other projects never surfaces. It
-# writes only under the plugin data directory: the chain entry, the onboarded/<session id> marker,
-# and the removal of the bridge it consumed.
+# chain, that session's own transcript), so context from other projects never surfaces. It writes
+# under the plugin data directory (the chain entry, the onboarded/<session id> marker, and the
+# removal of the bridge it consumed) and, in handoff directories, index.tsv: on every source for
+# the handoff location, on "startup" and "clear" also for every directory it lists. An index is
+# rebuilt only when it is missing or stale, and a file of that name the plugin did not write is
+# left alone (see handoff-paths.sh and handoff-index.sh).
 #
 # Usage: session-start-context.sh <plugin data dir>
 
@@ -43,6 +46,9 @@ input=$(cat)
 
 have_jq=0
 command -v jq >/dev/null 2>&1 && have_jq=1
+
+case "$0" in */*) script_dir=${0%/*} ;; *) script_dir=. ;; esac
+. "$script_dir/handoff-paths.sh"
 
 # --- helpers -------------------------------------------------------------------------------------
 
@@ -238,28 +244,8 @@ session_id=$(printf '%s' "$input" | json_str session_id)
 start_dir="${CLAUDE_PROJECT_DIR:-$hook_cwd}"
 [ -n "$start_dir" ] || start_dir="$PWD"
 
-# Resolve once for both the chain and discovery. Clean the joined path lexically:
-# the directory need not exist, and symlinks must not change the result.
-override=${SEAMLESS_HANDOFF_DIR:-}
-case "$override" in
-  ''|/*) ;;
-  '~'|'~/'*) override="$HOME${override#\~}" ;;
-  *) override="${start_dir%/}/$override" ;;
-esac
-if [ -n "$override" ]; then
-  remaining=$override/
-  override=""
-  while [ -n "$remaining" ]; do
-    segment=${remaining%%/*}
-    remaining=${remaining#*/}
-    case "$segment" in
-      ''|.) ;;
-      ..) override=${override%/*} ;;
-      *) override="$override/$segment" ;;
-    esac
-  done
-  override=${override:-/}
-fi
+# Resolve once for the chain, discovery and the index: override, location.
+resolve_handoff_scope "$start_dir"
 
 config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 if [ -n "$transcript" ]; then
@@ -376,6 +362,20 @@ else
 Handoff search: $search_dirs"
 fi
 
+# --- handoff index -------------------------------------------------------------------------------
+
+# The index of the handoff location is checked on every source. One line points to it; its rows
+# are never injected.
+index_columns="columns date, modified, status, task, ticket, file, previous, next, related, started, tags, summary; query with Grep"
+index_pointer=""
+if refresh_index "$location"; then
+  index_pointer="Handoff index: ${location%/}/index.tsv ($index_columns; listed handoff directories keep their own index.tsv where one could be built)"
+fi
+no_jq_note=""
+if [ "$have_jq" -eq 0 ]; then
+  no_jq_note="Without jq, edits refresh the index only in this session's handoff location. Other directories refresh at the next session start there."
+fi
+
 if [ "$source" = "resume" ] || [ "$source" = "compact" ]; then
   msg="seamless: $source; the session is asked to load the save skill before working on."
   # On resume Claude Code also reports how stale the prompt cache is. Once it has gone cold the
@@ -387,7 +387,8 @@ if [ "$source" = "resume" ] || [ "$source" = "compact" ]; then
   fi
   ctx="[seamless] Before any further work, invoke the seamless:save skill once to load its rules on when to write."
   ctx="$ctx
-$handoff_context"
+$handoff_context${index_pointer:+$nl$index_pointer}${no_jq_note:+$nl$no_jq_note}"
+  msg="$msg${no_jq_note:+ $no_jq_note}"
   # A resumed session has its context back, but the handoff documents its predecessors kept are
   # the ones it should go on updating; a compacted session already knows them.
   if [ "$source" = "resume" ] && [ -n "$chain_handoffs" ]; then
@@ -555,14 +556,21 @@ EOF_EDITED
   fi
 elif [ -n "$prev" ]; then
   ctx="$ctx
-Details of that session (its last prompt, its last message or actions, the files it edited) are unavailable: jq is not installed on this machine, and the transcript cannot be read without it. Everything else about this plugin works. Tell the user once, at the start of your first reply: seamless is working, but installing jq (for example \"brew install jq\" or \"apt install jq\"; see https://jqlang.github.io/jq/) would also let it show what the previous session was doing."
+Details of that session (its last prompt, its last message or actions, the files it edited) are unavailable: jq is not installed on this machine, and the transcript cannot be read without it. Tell the user once, at the start of your first reply: seamless is working, but installing jq (for example \"brew install jq\" or \"apt install jq\"; see https://jqlang.github.io/jq/) would also let it show what the previous session was doing."
 fi
 
 handoff_lines=""
+listed_index=0
+checked_dirs="$nl$location$nl"
 while IFS= read -r d; do
   [ -n "$d" ] || continue
   handoff_lines="$handoff_lines$(describe_handoff_dir "$d")
 "
+  # Every listed directory keeps its own index; the location was checked above.
+  case "$d" in /*) clean_path "$d"; d=$cleaned ;; *) continue ;; esac
+  case "$checked_dirs" in *"$nl$d$nl"*) continue ;; esac
+  checked_dirs="$checked_dirs$d$nl"
+  refresh_index "$d" && listed_index=1
 done <<EOF_DIRS
 $handoff_dirs
 EOF_DIRS
@@ -585,6 +593,10 @@ if [ "$have_dir_lines" -eq 1 ]; then
 Handoff documents (newest per directory, absolute paths):
 $(printf '%s' "$handoff_lines")"
 fi
+if [ -z "$index_pointer" ] && [ "$listed_index" -eq 1 ]; then
+  index_pointer="Handoff index: index.tsv in listed handoff directories where one could be built ($index_columns)"
+fi
+ctx="$ctx${index_pointer:+$nl$index_pointer}${no_jq_note:+$nl$no_jq_note}"
 
 # The chain decides what to read whether or not the per-directory scan covers the directory its
 # documents are in (a document under a pruned directory such as .worktrees is in the chain list
@@ -636,7 +648,7 @@ else
   msg="seamless: $prev_summary, no handoff documents. Send any message to continue."
 fi
 if [ "$have_jq" -eq 0 ]; then
-  msg="$msg jq is not installed: previous-session details unavailable (brew install jq / apt install jq)."
+  msg="$msg jq is not installed: previous-session details unavailable (brew install jq / apt install jq). $no_jq_note"
 fi
 
 # Only the default search warns about old files in the startup directory.

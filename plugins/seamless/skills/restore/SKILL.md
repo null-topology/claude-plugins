@@ -7,10 +7,10 @@ Read the handoff document left by the previous session and continue from it, ins
 the user to explain what was going on.
 
 Handoffs follow the contract of the `seamless:save` skill: YAML front matter (`task`, `ticket`,
-`date`, `started`, `status`, `previous`, `next`, `summary`, optionally `key_points`, ...), one H1
-stating the task, fixed H2 sections. A task keeps one file per day; an older day's file is
-`status: frozen` and names the next one in `next`. Files written before the contract have no
-front matter.
+`date`, `started`, `status`, `previous`, `next`, `summary`, optionally `related`, `key_points`,
+...), one H1 stating the task, fixed H2 sections. A task keeps one file per day; an older day's
+file is `status: frozen` and names the next one in `next`. Files written before the contract have
+no front matter.
 
 Two read-only commands describe a file without reading its body. The front matter (CRLF line
 endings tolerated; stops at the closing `---`, at the first line when there is no front matter,
@@ -52,6 +52,35 @@ The H1 is the first `# ` line it prints. Do not use `grep '^#'` or the file's fi
 either: in a file with front matter the first line is `---`, and a `#` at column 0 may be a YAML
 or shell comment.
 
+## Index first
+
+Use Grep with `output_mode` `content` on each in-scope `Handoff index:` path or the directory's
+`index.tsv`. Use these patterns with regex-escaped values; list every day of the requested range
+explicitly.
+
+- Date range:
+  `^(2026-12-14|2026-12-15|2026-12-16|2026-12-17|2026-12-18|2026-12-19|2026-12-20)\t`
+- Status: `^[^\t]*\t[^\t]*\tactive\t`
+- Task: `^([^\t]*\t){3}queue-drain\t`
+- File: `^([^\t]*\t){5}2026-12-15-queue-drain[.]md\t`
+- Legacy rows (empty `started`) modified in given months:
+  `^[^\t]*\t(2026-12|2027-01)-[0-9]{2}\t([^\t]*\t){7}\t`
+
+For neighbours, Grep the filename unanchored (`2026-12-15-queue-drain[.]md`) to find its row and
+previous/next references; verify the columns. Look up `related` slugs by task in this directory
+for context only. For a date range also run the legacy pattern with every month from the range
+start until today; a row counts when its span, from `date` to `modified` or to a superseding
+file's date, overlaps the range.
+
+A trailing `…` means the summary continues in the source: Read that file with limit 40. Words past
+the cut and omitted tags or related links require the source passes; an omitted long matching line
+is not a miss. If the index is missing, malformed, suspect or stale, names a missing file or gives
+no match, use the existing passes below. Verify against source handoffs; never edit or rebuild the
+index or query it through a shell.
+
+Look up chain entries in order before directory candidates. Verify status and follow `next` in the
+source; never choose by row order.
+
 ## 1. Find the candidates
 
 **The chain names documents.** If the session-start context injected by this plugin's hook lists
@@ -68,9 +97,11 @@ directory)`, each line is a pointer to a handoff directory, not a candidate: it 
 newest file there, which may be a neighbour's or a frozen day. The hook lists directories in
 `Handoff search:` that contain documents. When that scope includes descendants, the hook scans
 up to seven levels deep, pruning the directories in the `find` command below.
-List the `*.md` files directly in each directory the hook listed (`ls -dp <dir>/*.md`) and skip
-any entry that ends in `/`, a directory. Describe each file by its front matter (`status`,
-`task`, `summary`, `next`) or, without it, by its H1. Those are the candidates for step 2.
+Take each directory's files from its index, one row per file, with `status`, `task`, `next` and the
+`summary` (the H1 for a file without one). Where the index cannot be used, list the `*.md` files
+directly in the directory (`ls -dp <dir>/*.md`), skip any entry that ends in `/`, a directory, and
+describe each file by its front matter or, without it, by its H1. Those are the candidates for
+step 2.
 Without the chain, nothing ties any of them to this session: other sessions may be running in
 the same directory and keeping them.
 

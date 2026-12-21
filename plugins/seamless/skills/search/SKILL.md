@@ -1,12 +1,12 @@
 ---
 name: search
-description: Answer a question about past work from the project's handoff documents when no better source holds the answer, reading file names, front matter and headings instead of whole files. Use it when the user asks what was worked on at some time, which tasks touched something, or where a past task stopped, for example "what did we work on a week ago", "which tasks touched the billing service", "where did that ticket stop", asked in any language. It answers questions; it does not resume work. To continue a past task, use seamless:restore instead.
+description: Answer a question about past work from the project's handoff documents when no better source holds the answer, reading an index, file names, front matter and headings instead of whole files. Use it when the user asks what was worked on at some time, which tasks touched something, or where a past task stopped, for example "what did we work on a week ago", "which tasks touched the billing service", "where did that ticket stop", asked in any language. It answers questions; it does not resume work. To continue a past task, use seamless:restore instead.
 argument-hint: "[question about past work]"
 ---
 
 Find past work in the handoff documents kept by the `seamless:save` skill, at the lowest reading
-cost: file names first, then front matter, then headings, and only then the few sections that
-answer the question. Never read a handoff in full to search it.
+cost: the index first, then file names, front matter and headings, and only then the few sections
+that answer the question. Never read a handoff in full to search it.
 
 This skill answers a question. When the user wants to pick a past task up and continue it, use
 `seamless:restore` instead.
@@ -49,7 +49,40 @@ transcript. Include `$AGENT_WORKING_DIR/workspace/handoffs/` when
     -o -name .terraform -o -name vendor \) -prune -o -type d -path '*/.seamless/handoffs' -print
   ```
 
+## Index first
+
+Use Grep with `output_mode` `content` on each in-scope `Handoff index:` path or the directory's
+`index.tsv`. Use these patterns with regex-escaped values; list every day of the requested range
+explicitly.
+
+- Date range:
+  `^(2026-12-14|2026-12-15|2026-12-16|2026-12-17|2026-12-18|2026-12-19|2026-12-20)\t`
+- Status: `^[^\t]*\t[^\t]*\tactive\t`
+- Task: `^([^\t]*\t){3}queue-drain\t`
+- File: `^([^\t]*\t){5}2026-12-15-queue-drain[.]md\t`
+- Legacy rows (empty `started`) modified in given months:
+  `^[^\t]*\t(2026-12|2027-01)-[0-9]{2}\t([^\t]*\t){7}\t`
+
+For neighbours, Grep the filename unanchored (`2026-12-15-queue-drain[.]md`) to find its row and
+previous/next references; verify the columns. Look up `related` slugs by task in this directory
+for context only. For a date range also run the legacy pattern with every month from the range
+start until today; a row counts when its span, from `date` to `modified` or to a superseding
+file's date, overlaps the range.
+
+A trailing `…` means the summary continues in the source: Read that file with limit 40. Words past
+the cut and omitted tags or related links require the source passes; an omitted long matching line
+is not a miss. If the index is missing, malformed, suspect or stale, names a missing file or gives
+no match, use the existing passes below. Verify against source handoffs; never edit or rebuild the
+index or query it through a shell.
+
+For full coverage check unmatched files with the remaining passes, including legacy successors.
+Cite source documents, not index rows; do not resume work.
+
 ## 3. Three passes, in order of cost
+
+These passes read the source documents: to verify what the index returned, to cover what it cannot
+show, and to replace it where there is none. Skip a pass only for files whose index row and source
+already answer the question.
 
 The passes below rank files; they do not throw any away. A file that the filename pass did not
 pick may still be the answer, because the term may appear only in its front matter or a heading.

@@ -21,13 +21,16 @@ prompt cache for that conversation has expired. Now every option is bad:
 
 The handoff keeps the state that matters. After `/clear`, the hook can also give the fresh
 session clues to check recent progress. A small step may need checking again.
-With the handoff, `/clear` stops being a loss. Two things follow:
+With the handoff, `/clear` stops being a loss. Three things follow:
 
 1. **Big sessions on a cold cache are no longer a trap.** Come back after a break, `/clear`,
    say "go on", and the work continues from the handoff. No compaction over cold tokens.
 2. **You never have to wait for `/compact`.** You do not need the context window to fill up
    before starting fresh. Finished a block? Cache went cold over lunch? `/clear` and keep going.
    Each new session starts small, cheap and warm.
+3. **Past work stays findable.** Every task leaves one document per day. A small index beside them
+   answers "what did we work on last week" with a search of one file, however many documents
+   there are.
 
 Whether the cache is warm right now is shown by `/usage` in recent versions of Claude Code
 (the prompt-cache line for the main conversation); the cache lifetime depends on your plan and
@@ -42,7 +45,7 @@ This plugin closes the gap from both sides:
 - **`/seamless:restore`** reads that document in a fresh session and continues from it.
 - **`/seamless:search`** answers questions about past work ("what did we work on a week ago",
   "which tasks touched billing") from the handoff documents, when no better source holds the
-  answer, by reading file names, front matter and headings rather than whole files.
+  answer, by reading the index, file names, front matter and headings rather than whole files.
 - A **`SessionStart` hook** runs on `startup` and `clear` and hands the new session, before its
   first message: the startup directory, the handoff documents that exist for the project, and the
   standing rule to keep the handoff living. When the chain names a previous session (after
@@ -52,6 +55,11 @@ This plugin closes the gap from both sides:
   added to `CLAUDE.md`. A new session (`startup`) has no predecessor, and none is guessed. On
   `resume` and `compact` the same hook reminds the session to load the save skill and gives it
   the handoff location and search scope; on `resume` it adds the predecessors' handoffs.
+- A **`PostToolUse` hook** runs after each Write, Edit and Bash call and keeps `index.tsv` in the
+  handoff directories current: one line per document with its dates, status, task, links and
+  summary. A call that has nothing to do with handoffs costs one short `sh` process. The
+  `SessionStart` hook checks the index too, repairs it and points to it in one line (see "The
+  index" below).
 - A **`SessionEnd` hook** runs on `/clear` and leaves a bridge from the session that just ended
   to the one that replaces it, keyed to the process they share. Several sessions in one directory
   never get each other's context (see "Which session was the previous one" below).
@@ -83,7 +91,10 @@ claude plugin install seamless@null-topology
   but it cannot read the transcript, so the previous session's last prompt, last message and
   edited files are missing. In that case the hook says so twice: one line to you after each
   startup or `/clear`, and one line to the agent asking it to tell you once at the start of its
-  first reply that installing `jq` would complete the picture. `brew install jq` on macOS,
+  first reply that installing `jq` would complete the picture. At every session start, resume and
+  compaction, you and the agent also get this sentence: "Without jq, edits refresh the index only in
+  this session's handoff location. Other directories refresh at the next session start there."
+  `brew install jq` on macOS,
   `apt install jq` or your distribution's equivalent on Linux, or https://jqlang.github.io/jq/.
 
 Claude Code has no install-time hook for plugins, so this check happens at the first session
@@ -97,6 +108,9 @@ claude plugin update seamless@null-topology
 ```
 
 Then `/reload-plugins` in a running session, or restart `claude`.
+
+Coming from 0.6, there is nothing to migrate: the next session start builds the index from the
+documents as they are.
 
 ### Upgrading from 0.5
 
@@ -162,6 +176,7 @@ Handoff documents kept by the previous session(s) (nearest session first; the fi
   /path/to/project/.seamless/handoffs/2026-09-15-handoff-plugin.md
 Handoff documents (newest per directory, absolute paths):
   /path/to/project/.seamless/handoffs/2026-09-15-sentry-lock.md (modified 2026-09-15 17:20; 3 file(s) in this directory)
+Handoff index: /path/to/project/.seamless/handoffs/index.tsv (columns date, modified, status, task, ticket, file, previous, next, related, started, tags, summary; query with Grep; listed handoff directories keep their own index.tsv where one could be built)
 Now: before asking the user what they were working on, read the first document listed under "kept by the previous session(s)" with the seamless:restore skill; other sessions may be running in this directory, so a newer file in the per-directory list is not necessarily this session's. Right after that, invoke the seamless:save skill once to load its rules.
 Standing rule: keep a living handoff. Before any work, invoke the seamless:save skill once if not already loaded in this session. Follow its rules on when to write; loading them is not an update.
 ```
@@ -268,8 +283,9 @@ neighbouring session or another project never leaks into this one. A session wit
 on record gets no details from earlier sessions.
 
 The full block is built on `startup` and `clear` only. `resume` brings the context back by itself
-and `compact` keeps the same session with a summary. On both, the hook puts `Handoff location:`
-and `Handoff search:` immediately after this reminder:
+and `compact` keeps the same session with a summary. On both, the hook puts `Handoff location:`,
+`Handoff search:` and the location's `Handoff index:` line, when there is one, immediately after
+this reminder:
 
 ```
 [seamless] Before any further work, invoke the seamless:save skill once to load its rules on when to write.
@@ -373,6 +389,7 @@ previous: 2026-09-15-ABC-123-payment-retries.md
 summary: Retry failed payments with backoff; worker merged, alerting still open
 key_points:               # optional
   - alerting on exhausted retries still open
+related: [retry-metrics, queue-drain]   # optional, other task slugs
 ---
 # Retry failed payments with exponential backoff in the payments worker
 ## Current state
@@ -388,8 +405,10 @@ key_points:               # optional
 
 `task` is a stable slug shared by the task's daily files, `date` equals the filename date,
 `started` is the task's first day, `previous` and `next` link the daily files, `summary` is one
-line on what the task is and where it stands; `key_points` (a short list of facts worth seeing
-without opening the body), `repos` and `tags` are optional. Empty sections are left out;
+line of at most 1,000 characters on what the task is and where it stands, the most important
+first; `key_points` (a short list of facts worth seeing without opening the body), `related`
+(slugs of other tasks in the same directory that this one informs, depends on or blocks), `repos`
+and `tags` are optional. Empty sections are left out;
 sub-topics go in H3. The point is cheap reading later: a session can filter handoffs by front
 matter and find its way through a large one by its headings alone. The skills read headings with
 an `awk` command that skips the front matter and fenced code blocks, so YAML and shell comments
@@ -413,7 +432,7 @@ the contract.
 
 Restore without a chain: when no previous session is on record, the hook's per-directory list
 names only the newest file of each directory. `restore` treats those lines as pointers to
-directories, describes every handoff there by its front matter or H1, offers the active ones
+directories, describes every handoff there by its index row, front matter or H1, offers the active ones
 (and any frozen file whose `next` is missing, marked as such) and asks which applies. Files
 written before 0.5.0 are offered only when no active candidate matches; otherwise `restore` gives
 their count and the newest three. Frozen entries in the "kept by the previous session(s)" list
@@ -422,12 +441,37 @@ not empty the hook points at its first entry even if the file lies outside the d
 scans (for example under a pruned `.worktrees`), and it says "none found" only when both lists
 are empty.
 
+### The index
+
+Each handoff directory the session-start hook lists holds an `index.tsv`: a header, then one line
+per document, newest date first and undated ones last. The columns are `date`, `modified`,
+`status`, `task`, `ticket`, `file`, `previous`, `next`, `related`, `started`, `tags` and `summary`.
+A document without front matter gets a line too: its date comes from the file name and its first
+H1 stands in for the summary. The skills query the index with Grep and then check what they found
+in the documents themselves.
+
+- **A line has at most 500 characters**, because Grep hides longer ones. A summary that does not
+  fit is cut and ends in `…`; when long lists leave it too little room, the last tags and then the
+  last related slugs are dropped. The document keeps everything.
+- **When it is rebuilt.** After Write or Edit on a document, its directory. After a Bash command
+  that names a handoff directory or a document in one, the handoff location and the directories
+  named. At session start, every listed directory whose index is missing or out of date; on resume
+  and compaction, the handoff location only. A rebuild always reads the whole directory.
+- **When it cannot be built**, an index known to be out of date is removed and gets no pointer, and
+  the skills read the documents as they did before 0.7.0. An `index.tsv` that this plugin did not
+  write is never replaced or removed.
+
+Do not edit the index: the next rebuild overwrites it. It repeats what the documents say, so treat
+it as being just as sensitive.
+
+### Search, sandboxes and git
+
 Search: `/seamless:search` looks for past work in the same directories `restore` scans on its
 own. When descendants are in scope, it searches them without a depth limit (the hook's list
-stops at seven levels). It matches
-file names first (date range, ticket key, slug words), then reads only the front matter, then
-only the headings, and finally just the sections it needs, walking a task's days through
-`previous` and `next`. Each pass decides what is read first, not what is dropped: when the earlier
+stops at seven levels). It queries the index first. To verify what it found, and to cover what the
+index cannot show, it matches file names (date range, ticket key, slug words), then reads only the
+front matter, then only the headings, and finally just the sections it needs, walking a task's
+days through `previous` and `next`. Each pass decides what is read first, not what is dropped: when the earlier
 passes find nothing, or the question asks for everything, the front matter and headings of the
 remaining files are checked too. Files written before 0.5.0 are dated as they were then: one file
 from its filename date (the day it was created) to its last modification or its successor, so a
@@ -443,7 +487,9 @@ container. Unless `SEAMLESS_HANDOFF_DIR` overrides it, the hook lists that direc
 the `.seamless/handoffs/` ones, and `restore` and `search` look there too.
 
 Whether `.seamless/` is committed or ignored is your call; a rule that ignores `.claude/` does
-not cover it. The plugin does not touch `.gitignore`.
+not cover it. The index is rebuilt locally. Its `modified` column follows checkout mtimes. If you
+commit `.seamless/`, ignore the generated index, for example with
+`**/.seamless/handoffs/index.tsv`. The plugin does not change ignore files.
 
 ## Known limits
 
@@ -463,8 +509,26 @@ not cover it. The plugin does not touch `.gitignore`.
   two days: such a file covers one day. A file without front matter spans its creation date to
   its mtime, and a frozen or done file is normally edited after the day it covers, so a gap is
   expected for those.
-- **Only Write/Edit/NotebookEdit calls count as edits.** Files changed through shell commands are
-  not listed.
+- **Only Write/Edit/NotebookEdit calls count as edits** when the hook lists what a previous session
+  edited and which handoffs it kept. Files changed through shell commands are not listed there. The
+  index does follow shell commands.
+- **The index can lag.** A change made outside the session appears at the next start that checks the
+  directory. That check compares file names and mtimes, so an edit that keeps both, or falls in the
+  same second as the last build, is missed until the next write to that directory; so is a changed
+  timezone. Two sessions writing at once may leave the older of two builds in place until then.
+- **Shell commands are read as plain text.** Nothing is expanded and `cd` is not followed. A path
+  with spaces, variables or shell punctuation, or a directory written with a trailing slash, may
+  not be recognised, and a command that only reads a handoff can cause a rebuild. The next session
+  start repairs what was missed.
+- **The index understands simple front matter:** one-line values, and lists in brackets or as
+  indented items. Anything else gives an empty column; the documents remain the reference.
+- **Very large directories** can exceed the hooks' time limits (5 seconds after a tool call, 10 at
+  session start). A line whose names alone exceed 500 characters stays longer, and Grep may omit it.
+  A build that is killed can leave a hidden temporary file in the directory.
+- **An outdated index that cannot be removed** (a read-only directory) gets no pointer, but a direct
+  lookup can still find it.
+- **An index outside the session's working directories,** such as an ancestor's, can ask for approval
+  when Grep reads it, like any other file there.
 - The previous session's last prompt is cut at 300 characters.
 
 ## Layout
@@ -472,17 +536,22 @@ not cover it. The plugin does not touch `.gitignore`.
 ```
 plugins/seamless/
 ├── .claude-plugin/plugin.json
-├── hooks/hooks.json                  SessionEnd "clear", SessionStart "startup|clear|resume|compact", UserPromptSubmit
+├── hooks/hooks.json                  SessionEnd "clear", SessionStart "startup|clear|resume|compact", UserPromptSubmit,
+│                                     PostToolUse "Write|Edit|MultiEdit|Bash"
 ├── scripts/
+│   ├── handoff-index.sh              builds index.tsv in one handoff directory
+│   ├── handoff-paths.sh              shared by the hooks: handoff location, eligible directories, freshness
+│   ├── post-tool-index.sh            after a tool call that touches a handoff directory: rebuild its index
 │   ├── session-end-mark.sh           on /clear: bridge from the closed session to the process
-│   ├── session-start-context.sh      resolves the predecessor (chain, bridge), builds the context
+│   ├── session-start-context.sh      resolves the predecessor (chain, bridge), checks the index, builds the context
 │   └── user-prompt-onboard.sh        once per session that predates the plugin: the same sentence
-└── skills/
-    ├── save/SKILL.md                 /seamless:save
-    ├── restore/SKILL.md              /seamless:restore
-    └── search/SKILL.md               /seamless:search
+├── skills/
+│   ├── save/SKILL.md                 /seamless:save
+│   ├── restore/SKILL.md              /seamless:restore
+│   └── search/SKILL.md               /seamless:search
+└── tests/index.sh                    tests of the index: "all" or "timing"
 
-<startup dir>/.seamless/handoffs/     default project handoff documents
+<startup dir>/.seamless/handoffs/     default project handoff documents, and their index.tsv
 $SEAMLESS_HANDOFF_DIR/                optional session directory instead of project or sandbox
 
 ~/.claude/plugins/data/seamless-<marketplace>/
