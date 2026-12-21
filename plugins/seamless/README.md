@@ -94,8 +94,8 @@ claude plugin install seamless@null-topology
   first reply that installing `jq` would complete the picture. At every session start, resume and
   compaction, you and the agent also get this sentence: "Without jq, edits refresh the index only in
   this session's handoff location. Other directories refresh at the next session start there."
-  `brew install jq` on macOS,
-  `apt install jq` or your distribution's equivalent on Linux, or https://jqlang.github.io/jq/.
+  `brew install jq` on macOS, `apt install jq` or your distribution's equivalent on Linux, or
+  https://jqlang.github.io/jq/.
 
 Claude Code has no install-time hook for plugins, so this check happens at the first session
 start after installation rather than during `claude plugin install`.
@@ -432,12 +432,12 @@ the contract.
 
 Restore without a chain: when no previous session is on record, the hook's per-directory list
 names only the newest file of each directory. `restore` treats those lines as pointers to
-directories, describes every handoff there by its index row, front matter or H1, offers the active ones
-(and any frozen file whose `next` is missing, marked as such) and asks which applies. Files
-written before 0.5.0 are offered only when no active candidate matches; otherwise `restore` gives
-their count and the newest three. Frozen entries in the "kept by the previous session(s)" list
-are followed to their successor rather than offered as separate candidates. When that list is
-not empty the hook points at its first entry even if the file lies outside the directories it
+directories, describes every handoff there by its index row, front matter or H1, offers the
+active ones (and any frozen file whose `next` is missing, marked as such) and asks which applies.
+Files written before 0.5.0 are offered only when no active candidate matches; otherwise `restore`
+gives their count and the newest three. Frozen entries in the "kept by the previous session(s)"
+list are followed to their successor rather than offered as separate candidates. When that list
+is not empty the hook points at its first entry even if the file lies outside the directories it
 scans (for example under a pruned `.worktrees`), and it says "none found" only when both lists
 are empty.
 
@@ -471,15 +471,15 @@ own. When descendants are in scope, it searches them without a depth limit (the 
 stops at seven levels). It queries the index first. To verify what it found, and to cover what the
 index cannot show, it matches file names (date range, ticket key, slug words), then reads only the
 front matter, then only the headings, and finally just the sections it needs, walking a task's
-days through `previous` and `next`. Each pass decides what is read first, not what is dropped: when the earlier
-passes find nothing, or the question asks for everything, the front matter and headings of the
-remaining files are checked too. Files written before 0.5.0 are dated as they were then: one file
-from its filename date (the day it was created) to its last modification or its successor, so a
-gap between the two is expected and raises no mtime warning. A ticket key matches only as a whole
-filename segment (`ABC-123` does not find `ABC-1234`), and front matter patterns are matched
-against the key lines alone, not against the path prefix. It
-reports findings as `path:line` and treats a handoff as what its session believed at the time,
-to be checked against the present. It answers questions; continuing a task is `restore`'s job.
+days through `previous` and `next`. Each pass decides what is read first, not what is dropped:
+when the earlier passes find nothing, or the question asks for everything, the front matter and
+headings of the remaining files are checked too. Files written before 0.5.0 are dated as they were
+then: one file from its filename date (the day it was created) to its last modification or its
+successor, so a gap between the two is expected and raises no mtime warning. A ticket key matches
+only as a whole filename segment (`ABC-123` does not find `ABC-1234`), and front matter patterns
+are matched against the key lines alone, not against the path prefix. It reports findings as
+`path:line` and treats a handoff as what its session believed at the time, to be checked against
+the present. It answers questions; continuing a task is `restore`'s job.
 
 Inside a sandboxed agent container (`AGENT_WORKING_DIR` set) the default location is
 `$AGENT_WORKING_DIR/workspace/handoffs/`, which is bind-mounted from the host and survives the
@@ -520,15 +520,22 @@ commit `.seamless/`, ignore the generated index, for example with
   with spaces, variables or shell punctuation, or a directory written with a trailing slash, may
   not be recognised, and a command that only reads a handoff can cause a rebuild. The next session
   start repairs what was missed.
+- **A custom `SEAMLESS_HANDOFF_DIR` with a double quote or a backslash in its path** is refreshed
+  only at the next session start, unless the path also contains the word `handoffs`.
 - **The index understands simple front matter:** one-line values, and lists in brackets or as
-  indented items. Anything else gives an empty column; the documents remain the reference.
+  indented items. Nested or folded values are not supported and may come out empty or as plain
+  text; the documents remain the reference.
 - **Very large directories** can exceed the hooks' time limits (5 seconds after a tool call, 10 at
   session start). A line whose names alone exceed 500 characters stays longer, and Grep may omit it.
   A build that is killed can leave a hidden temporary file in the directory.
 - **An outdated index that cannot be removed** (a read-only directory) gets no pointer, but a direct
   lookup can still find it.
-- **An index outside the session's working directories,** such as an ancestor's, can ask for approval
-  when Grep reads it, like any other file there.
+- **Two users sharing a handoff directory.** Only the user who built the index can read it (mode
+  0600). When another user works there, for example you on a Linux host after root in a container,
+  the plugin takes the unreadable file for one it did not write: no pointer, no rebuild, and the
+  skills read the documents. Delete `index.tsv` to let the current user build it again.
+- **An index outside the session's working directories,** such as an ancestor's, can ask for
+  approval when Grep reads it, like any other file there.
 - The previous session's last prompt is cut at 300 characters.
 
 ## Layout

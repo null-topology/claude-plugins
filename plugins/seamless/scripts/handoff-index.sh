@@ -74,7 +74,7 @@ detect_stat() {
 project() {
   # Append one row per document to $rows_tmp. The dates file has one line per argument, in order.
   # The grammar is the front matter contract of the save skill, not general YAML; what does not
-  # fit it leaves its cell empty and never drops the row.
+  # fit it leaves its cell empty or shows as plain text, and never drops the row.
   if [ "$stat_flavour" = bsd ]; then
     stat -f '%Sm' -t '%Y-%m-%d' "$@" > "$dates_tmp" || return 1
   else
@@ -83,6 +83,13 @@ project() {
   awk '
     function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
     function is_day(s) { return s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ }
+
+    # The day of a date or of a timestamp such as 2026-12-15T21:20:00Z; "" for anything else.
+    function day_of(s,   d) {
+      d = substr(s, 1, 10); s = substr(s, 11)
+      if (s !~ /^(([Tt]|[ \t]+)[0-9][0-9]?:[0-9][0-9](:[0-9][0-9]([.][0-9]*)?)?[ \t]*([Zz]|[-+][0-9][0-9]?(:?[0-9][0-9])?)?)?$/) return ""
+      return is_day(d) ? d : ""
+    }
 
     # Characters, not bytes: in the C locale every byte but a UTF-8 continuation starts one.
     function chars(s) { gsub(/[\200-\277]/, "", s); return length(s) }
@@ -127,11 +134,13 @@ project() {
     function blank(s) { return s ~ /^[ \t]*$/ || s ~ /^[ \t]+#/ }
 
     # A scalar that may be followed by a comment. s still has the whitespace after the separator.
+    # An unquoted YAML null is no value.
     function scalar(s,   v) {
       v = s; sub(/^[ \t]+/, "", v)
       if (v ~ /^["\047]/) { v = unquote(v); return closed && blank(after) ? v : "" }
       if (match(s, /[ \t]#/)) s = substr(s, 1, RSTART - 1)
-      return trim(s)
+      s = trim(s)
+      return s == "null" || s == "~" ? "" : s
     }
 
     # Free text (summary, task): a "#" belongs to it, and so do quotes that do not enclose all of it.
@@ -142,7 +151,7 @@ project() {
         if (!closed) return ""
         if (after == "") return v
       }
-      return s ~ /^[|>][-+0-9]*$/ ? "" : s
+      return s ~ /^([|>][-+0-9]*|null|~)$/ ? "" : s
     }
 
     function clear(k) { if (k == "tags") tags = 0; else rels = 0 }
@@ -181,8 +190,10 @@ project() {
         }
         return
       }
+      if (line == "" || line ~ /^#/) return
+      list = ""
       if (line !~ /^[A-Za-z_][A-Za-z0-9_-]*:/) return
-      p = index(line, ":"); k = substr(line, 1, p - 1); line = substr(line, p + 1); list = ""
+      p = index(line, ":"); k = substr(line, 1, p - 1); line = substr(line, p + 1)
       if (k == "summary") { v = text(line); if (v != "") summary = v }
       else if (k == "task") { v = text(line); if (v != "") task = v }
       else if (k == "tags" || k == "related") {
@@ -191,8 +202,8 @@ project() {
         else if (blank(line)) { clear(k); list = k }
       }
       else if (k == "status") { v = scalar(line); if (v == "active" || v == "frozen" || v == "done") status = v }
-      else if (k == "date") { v = scalar(line); if (is_day(v)) date = v }
-      else if (k == "started") { v = scalar(line); if (is_day(v)) started = v }
+      else if (k == "date") { v = day_of(scalar(line)); if (v != "") date = v }
+      else if (k == "started") { v = day_of(scalar(line)); if (v != "") started = v }
       else if (k == "ticket") { v = scalar(line); if (v != "") ticket = v }
       else if (k == "previous") { v = scalar(line); if (v != "") prev = v }
       else if (k == "next") { v = scalar(line); if (v != "") succ = v }

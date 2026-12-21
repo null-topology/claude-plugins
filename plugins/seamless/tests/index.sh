@@ -337,6 +337,72 @@ EOF
   golden "closing fence on line 40" "$D"
 }
 
+test_values() {
+  # Values real documents hold although the contract does not ask for them.
+  new_project values
+  doc "$D" 2026-11-30-timestamp.md <<'EOF'
+---
+date: 2026-11-16T21:20:00Z
+started: "2026-11-15 08:05"
+---
+EOF
+  doc "$D" 2026-11-30-zones.md <<'EOF'
+---
+date: '2026-11-14 21:20:00.5 +02:00' # local time
+started: 2026-11-13t09:00-0330
+---
+EOF
+  doc "$D" 2026-11-12-not-a-date.md <<'EOF'
+---
+date: 2026-11-11 evening
+started: 2026-11-11T
+---
+EOF
+  doc "$D" 2026-11-10-nulls.md <<'EOF'
+---
+task: null
+ticket: null
+status: ~
+started: ~
+previous: ~ # the first day
+next: null
+related: [null, retry-metrics, ~, "null"]
+tags:
+  - null
+  - ~ # nothing
+  - '~'
+  - nullable
+summary: ~
+---
+# Heading instead
+EOF
+  # Every unindented line but a blank one and a comment ends a list.
+  doc "$D" 2026-11-09-lists.md <<'EOF'
+---
+tags:
+  - one
+# a comment
+
+  - two
+follow up:
+  - not a tag
+related:
+  - alerts
+"key_points":
+  - not-a-task
+summary: text
+---
+EOF
+  {
+    row 2026-11-16 2026-12-16 '' '' '' 2026-11-30-timestamp.md '' '' '' 2026-11-15 '' ''
+    row 2026-11-14 2026-12-16 '' '' '' 2026-11-30-zones.md '' '' '' 2026-11-13 '' ''
+    row 2026-11-12 2026-12-16 '' '' '' 2026-11-12-not-a-date.md '' '' '' '' '' ''
+    row 2026-11-10 2026-12-16 '' '' '' 2026-11-10-nulls.md '' '' 'retry-metrics,null' '' '~,nullable' 'Heading instead'
+    row 2026-11-09 2026-12-16 '' '' '' 2026-11-09-lists.md '' '' alerts '' one,two text
+  } > "$work/rows"
+  golden "timestamps, nulls and the end of a list" "$D"
+}
+
 # --- 2. builder: batches, row budget -------------------------------------------------------------
 
 test_batches() {
@@ -466,15 +532,19 @@ EOF
   double fail-mv mv <<'EOF'
 exit 1
 EOF
+  # The builder first probes the platform with one file of its own; that call must work.
   double short-stat stat <<'EOF'
-stat "$@" | sed '$d'
+case "$*" in *.md) stat "$@" | sed '$d' ;; *) exec stat "$@" ;; esac
 EOF
-  double short-stat awk <<'EOF'
-exec awk "$@"
+  # The signal arrives while the builder waits for this command, which then succeeds.
+  double term-sort sort <<'EOF'
+kill -TERM "$PPID"
+exec sort "$@"
 EOF
   e_path=$work/bin:$work/fail-sort:$PATH; keeps "failed sort" 6
   e_path=$work/bin:$work/fail-mv:$PATH; keeps "failed rename" 7
   e_path=$work/bin:$work/short-stat:$PATH; keeps "stat without a line for every document" 5
+  e_path=$work/bin:$work/term-sort:$PATH; keeps "TERM during a build" 143
   settings
   chmod 000 "$D/2026-12-15-one.md"
   if [ -r "$D/2026-12-15-one.md" ]; then
@@ -495,6 +565,7 @@ test_publication() {
   simple "$D" 2026-12-15-one.md
   simple "$D" 2026-12-14-two.md
   build "first build" "$D"
+  expect "the index is readable by its owner only" '-rw-------' "$(ls -l "$D/index.tsv" | cut -c1-10)"
   cp "$D/index.tsv" "$work/first"
   : > "$work/reference"
   touch -t 202612170000 "$work/reference"
@@ -690,6 +761,31 @@ test_scope() {
     printf 'x\n' > "$above/index.tsv"
     start $source; built "$source, foreign files only"; pointer "$source, foreign files only" ''
   done
+
+  # Without a usable index in the location, only a directory with documents earns the pointer.
+  new_project empty-directories
+  rmdir "$D"
+  empty=$project/empty/.seamless/handoffs
+  full=$project/full/.seamless/handoffs
+  mkdir -p "$empty"
+  e_ancestors=0
+  for source in startup clear; do
+    rm -f "$empty/index.tsv"
+    start $source; built "$source, an empty directory only" "$empty"
+    pointer "$source, an empty directory only" ''
+    simple "$full" 2026-12-15-one.md
+    start $source; built "$source, documents elsewhere" "$full"
+    pointer "$source, documents elsewhere" "$generic"
+    printf 'my own notes\n' > "$full/index.tsv"
+    start $source; built "$source, foreign file beside an empty directory"
+    pointer "$source, foreign file beside an empty directory" ''
+    rm -rf "$full"
+  done
+  rm -rf "$empty"
+  project=$home/area/scope
+  D=$project/.seamless/handoffs
+  here=$(location_pointer "$D")
+  settings
   : > "$work/no-walk"
   for source in resume compact; do
     reset
@@ -1200,6 +1296,7 @@ if [ "$mode" = timing ]; then
   run_timing
 else
   test_grammar
+  test_values
   test_batches
   test_budget
   test_targets

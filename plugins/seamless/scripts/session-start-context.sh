@@ -564,13 +564,15 @@ listed_index=0
 checked_dirs="$nl$location$nl"
 while IFS= read -r d; do
   [ -n "$d" ] || continue
-  handoff_lines="$handoff_lines$(describe_handoff_dir "$d")
+  dir_line=$(describe_handoff_dir "$d")
+  handoff_lines="$handoff_lines$dir_line
 "
-  # Every listed directory keeps its own index; the location was checked above.
+  # Every directory found keeps its own index; the location was checked above. Only one with a line
+  # in the list is worth a pointer.
   case "$d" in /*) clean_path "$d"; d=$cleaned ;; *) continue ;; esac
   case "$checked_dirs" in *"$nl$d$nl"*) continue ;; esac
   checked_dirs="$checked_dirs$d$nl"
-  refresh_index "$d" && listed_index=1
+  refresh_index "$d" && [ -n "$dir_line" ] && listed_index=1
 done <<EOF_DIRS
 $handoff_dirs
 EOF_DIRS

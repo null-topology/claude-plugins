@@ -98,10 +98,10 @@ newest file there, which may be a neighbour's or a frozen day. The hook lists di
 `Handoff search:` that contain documents. When that scope includes descendants, the hook scans
 up to seven levels deep, pruning the directories in the `find` command below.
 Take each directory's files from its index, one row per file, with `status`, `task`, `next` and the
-`summary` (the H1 for a file without one). Where the index cannot be used, list the `*.md` files
-directly in the directory (`ls -dp <dir>/*.md`), skip any entry that ends in `/`, a directory, and
-describe each file by its front matter or, without it, by its H1. Those are the candidates for
-step 2.
+`summary` (the H1 for a file without one). To list every row, use Read on the `index.tsv`. Where the
+index cannot be used, list the `*.md` files directly in the directory (`ls -dp <dir>/*.md`), skip
+any entry that ends in `/`, a directory, and describe each file by its front matter or, without it,
+by its H1. Those are the candidates for step 2.
 Without the chain, nothing ties any of them to this session: other sessions may be running in
 the same directory and keeping them.
 
