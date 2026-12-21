@@ -1,6 +1,6 @@
 ---
 name: gpt-6.3-astra
-description: "Executor subagent on GPT-6.3 Astra. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.0.2, 2026-12-14, by effort (Index, $ per task, output tokens/s): low 43, $0.39, 56; medium 57, $1.01, 59; high 61, $1.95, 57; xhigh 62, $2.74, 59; max 64, $6.13, 60. Plan usage: on ChatGPT Plus, Pro and Business (included usage, Standard speed) the vendor gives it 3x the GPT-6.2 Astra usage at the same API price, so a task there costs about 1/3 of the $ per task shown (https://openai.com/index/introducing-gpt-6-3-astra/). Follows the prompt literally; does not invent scope."
+description: "Executor subagent on GPT-6.3 Astra. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.1, 2026-12-21, by effort (Index, $ per task, output tokens/s): low 39, $0.41, 55; medium 54, $1.20, 57; high 58, $2.39, 57; xhigh 59, $3.37, 54; max 61, $8.06, 55. Plan usage: on ChatGPT Plus, Pro and Business (included usage, Standard speed) the vendor gives it 3x the GPT-6.2 Astra usage at the same API price, so a task there costs about 1/3 of the $ per task shown (https://openai.com/index/introducing-gpt-6-3-astra/). Follows the prompt literally; does not invent scope."
 model: gpt-6.3-astra
 ---
 

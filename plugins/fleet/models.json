@@ -1,7 +1,7 @@
 {
   "snapshot": {
-    "benchmark": "Artificial Analysis Intelligence Index v5.0.2",
-    "date": "2026-12-14"
+    "benchmark": "Artificial Analysis Intelligence Index v5.1",
+    "date": "2026-12-21"
   },
   "models": [
     {
@@ -9,11 +9,11 @@
       "name": "Claude Fable 5.1",
       "vendor": "Anthropic",
       "efforts": {
-        "low":    { "index": 39, "usd": 4.47, "tps": 87 },
-        "medium": { "index": 43, "usd": 5.56, "tps": 86 },
-        "high":   { "index": 47, "usd": 7.54, "tps": 86 },
-        "xhigh":  { "index": 50, "usd": 10.85, "tps": 87 },
-        "max":    { "index": 49, "usd": 12.99, "tps": 85 }
+        "low":    { "index": null, "usd": null, "tps": 82 },
+        "medium": { "index": null, "usd": null, "tps": 81 },
+        "high":   { "index": null, "usd": null, "tps": 83 },
+        "xhigh":  { "index": null, "usd": null, "tps": 86 },
+        "max":    { "index": null, "usd": null, "tps": 87 }
       }
     },
     {
@@ -21,11 +21,11 @@
       "name": "Claude Opus 5.5",
       "vendor": "Anthropic",
       "efforts": {
-        "low":    { "index": 35, "usd": 0.98, "tps": 109 },
-        "medium": { "index": 48, "usd": 2.45, "tps": 107 },
-        "high":   { "index": 52, "usd": 3.46, "tps": 110 },
-        "xhigh":  { "index": 58, "usd": 6.05, "tps": 113 },
-        "max":    { "index": 59, "usd": 10.04, "tps": 115 }
+        "low":    { "index": 32, "usd": 1.16, "tps": 109 },
+        "medium": { "index": 45, "usd": 2.91, "tps": 111 },
+        "high":   { "index": 48, "usd": 4.17, "tps": 110 },
+        "xhigh":  { "index": 54, "usd": 7.40, "tps": 114 },
+        "max":    { "index": 55, "usd": 12.22, "tps": 119 }
       }
     },
     {
@@ -34,11 +34,11 @@
       "vendor": "Anthropic",
       "provisional": true,
       "efforts": {
-        "low":    { "index": 26, "usd": 0.51, "tps": 138 },
-        "medium": { "index": 31, "usd": 0.78, "tps": 140 },
-        "high":   { "index": 41, "usd": 1.64, "tps": 144 },
-        "xhigh":  { "index": 50, "usd": 4.09, "tps": 145 },
-        "max":    { "index": 55, "usd": 10.02, "tps": 153 }
+        "low":    { "index": 23, "usd": 0.63, "tps": 134 },
+        "medium": { "index": 28, "usd": 0.94, "tps": 143 },
+        "high":   { "index": 38, "usd": 1.98, "tps": 142 },
+        "xhigh":  { "index": 46, "usd": 4.96, "tps": 142 },
+        "max":    { "index": 52, "usd": 12.25, "tps": 153 }
       }
     },
     {
@@ -47,11 +47,11 @@
       "vendor": "Anthropic",
       "provisional": true,
       "efforts": {
-        "low":    { "index": 19, "usd": 0.12, "tps": 221 },
-        "medium": { "index": 25, "usd": 0.34, "tps": 220 },
-        "high":   { "index": 30, "usd": 0.66, "tps": 228 },
-        "xhigh":  { "index": 35, "usd": 1.09, "tps": 239 },
-        "max":    { "index": 37, "usd": 1.87, "tps": 254 }
+        "low":    { "index": 17, "usd": 0.18, "tps": 228 },
+        "medium": { "index": 22, "usd": 0.46, "tps": 230 },
+        "high":   { "index": 26, "usd": 0.84, "tps": 231 },
+        "xhigh":  { "index": 31, "usd": 1.33, "tps": 242 },
+        "max":    { "index": 34, "usd": 2.28, "tps": 260 }
       }
     },
     {
@@ -59,11 +59,35 @@
       "name": "Claude Fable 5.2",
       "vendor": "Anthropic",
       "efforts": {
-        "low":    { "index": 54, "usd": 3.10, "tps": 107 },
-        "medium": { "index": 56, "usd": 3.80, "tps": 107 },
-        "high":   { "index": 62, "usd": 9.08, "tps": 105 },
-        "xhigh":  { "index": 62, "usd": 14.83, "tps": 107 },
-        "max":    { "index": 65, "usd": 26.54, "tps": 108 }
+        "low":    { "index": 51, "usd": 3.74, "tps": 110 },
+        "medium": { "index": 54, "usd": 4.61, "tps": 108 },
+        "high":   { "index": 58, "usd": 11.00, "tps": 110 },
+        "xhigh":  { "index": 59, "usd": 18.26, "tps": 110 },
+        "max":    { "index": 62, "usd": 32.63, "tps": 110 }
+      }
+    },
+    {
+      "id": "claude-opus-5-6",
+      "name": "Claude Opus 5.6",
+      "vendor": "Anthropic",
+      "efforts": {
+        "low":    { "index": 59, "usd": 1.42, "tps": null },
+        "medium": { "index": 59, "usd": 1.58, "tps": null },
+        "high":   { "index": 61, "usd": 2.12, "tps": null },
+        "xhigh":  { "index": 62, "usd": 3.35, "tps": null },
+        "max":    { "index": 65, "usd": 11.37, "tps": null }
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "name": "Claude Sonnet 5.6",
+      "vendor": "Anthropic",
+      "efforts": {
+        "low":    { "index": 46, "usd": 0.55, "tps": null },
+        "medium": { "index": 49, "usd": 0.73, "tps": null },
+        "high":   { "index": 54, "usd": 1.40, "tps": null },
+        "xhigh":  { "index": 57, "usd": 2.80, "tps": null },
+        "max":    { "index": 59, "usd": 7.82, "tps": null }
       }
     },
     {
@@ -71,11 +95,11 @@
       "name": "GPT-6 Astra",
       "vendor": "OpenAI",
       "efforts": {
-        "low":    { "index": 43, "usd": 1.54, "tps": 56 },
-        "medium": { "index": 52, "usd": 3.00, "tps": 54 },
-        "high":   { "index": 55, "usd": 3.45, "tps": 54 },
-        "xhigh":  { "index": 55, "usd": 3.91, "tps": 50 },
-        "max":    { "index": 57, "usd": 7.09, "tps": 50 }
+        "low":    { "index": null, "usd": null, "tps": 60 },
+        "medium": { "index": null, "usd": null, "tps": 66 },
+        "high":   { "index": null, "usd": null, "tps": 63 },
+        "xhigh":  { "index": null, "usd": null, "tps": 61 },
+        "max":    { "index": null, "usd": null, "tps": 63 }
       }
     },
     {
@@ -83,11 +107,11 @@
       "name": "GPT-6.1 Sol",
       "vendor": "OpenAI",
       "efforts": {
-        "low":    { "index": 35, "usd": 0.17, "tps": 48 },
-        "medium": { "index": 46, "usd": 0.38, "tps": 47 },
-        "high":   { "index": 50, "usd": 0.64, "tps": 47 },
-        "xhigh":  { "index": 52, "usd": 0.85, "tps": 45 },
-        "max":    { "index": 55, "usd": 1.46, "tps": 45 }
+        "low":    { "index": null, "usd": null, "tps": 44 },
+        "medium": { "index": null, "usd": null, "tps": 46 },
+        "high":   { "index": null, "usd": null, "tps": 47 },
+        "xhigh":  { "index": null, "usd": null, "tps": 46 },
+        "max":    { "index": null, "usd": null, "tps": 48 }
       }
     },
     {
@@ -95,11 +119,11 @@
       "name": "GPT-6 Luna",
       "vendor": "OpenAI",
       "efforts": {
-        "low":    { "index": 10, "usd": 0.0056, "tps": 124 },
-        "medium": { "index": 18, "usd": 0.0459, "tps": 137 },
-        "high":   { "index": 21, "usd": 0.0845, "tps": 138 },
-        "xhigh":  { "index": 23, "usd": 0.14, "tps": 149 },
-        "max":    { "index": 28, "usd": 0.20, "tps": 154 }
+        "low":    { "index": 9, "usd": 0.0048, "tps": 123 },
+        "medium": { "index": 16, "usd": 0.0524, "tps": 131 },
+        "high":   { "index": 19, "usd": 0.11, "tps": 133 },
+        "xhigh":  { "index": 21, "usd": 0.16, "tps": 131 },
+        "max":    { "index": 24, "usd": 0.27, "tps": 144 }
       }
     },
     {
@@ -107,11 +131,11 @@
       "name": "GPT-6.1 Terra",
       "vendor": "OpenAI",
       "efforts": {
-        "low":    { "index": 29, "usd": 0.0713, "tps": 62 },
-        "medium": { "index": 38, "usd": 0.17, "tps": 64 },
-        "high":   { "index": 43, "usd": 0.26, "tps": 67 },
-        "xhigh":  { "index": 45, "usd": 0.40, "tps": 67 },
-        "max":    { "index": 51, "usd": 0.96, "tps": 66 }
+        "low":    { "index": 25, "usd": 0.0783, "tps": 59 },
+        "medium": { "index": 34, "usd": 0.20, "tps": 56 },
+        "high":   { "index": 38, "usd": 0.31, "tps": 59 },
+        "xhigh":  { "index": 41, "usd": 0.46, "tps": 58 },
+        "max":    { "index": 47, "usd": 1.08, "tps": 60 }
       }
     },
     {
@@ -119,11 +143,11 @@
       "name": "GPT-6.2 Astra",
       "vendor": "OpenAI",
       "efforts": {
-        "low":    { "index": 46, "usd": 0.66, "tps": 36 },
-        "medium": { "index": 57, "usd": 1.62, "tps": 39 },
-        "high":   { "index": 60, "usd": 2.07, "tps": 38 },
-        "xhigh":  { "index": 62, "usd": 2.52, "tps": 38 },
-        "max":    { "index": 62, "usd": 4.00, "tps": 39 }
+        "low":    { "index": null, "usd": null, "tps": 52 },
+        "medium": { "index": null, "usd": null, "tps": 53 },
+        "high":   { "index": null, "usd": null, "tps": 57 },
+        "xhigh":  { "index": null, "usd": null, "tps": 52 },
+        "max":    { "index": null, "usd": null, "tps": 58 }
       }
     },
     {
@@ -131,11 +155,11 @@
       "name": "GPT-6.2 Sol",
       "vendor": "OpenAI",
       "efforts": {
-        "low":    { "index": 41, "usd": 0.18, "tps": 63 },
-        "medium": { "index": 52, "usd": 0.41, "tps": 67 },
-        "high":   { "index": 55, "usd": 0.56, "tps": 66 },
-        "xhigh":  { "index": 56, "usd": 0.65, "tps": 67 },
-        "max":    { "index": 57, "usd": 1.01, "tps": 66 }
+        "low":    { "index": 36, "usd": 0.22, "tps": 65 },
+        "medium": { "index": 48, "usd": 0.47, "tps": 69 },
+        "high":   { "index": 51, "usd": 0.65, "tps": 69 },
+        "xhigh":  { "index": 52, "usd": 0.73, "tps": 69 },
+        "max":    { "index": 54, "usd": 1.14, "tps": 68 }
       }
     },
     {
@@ -144,11 +168,11 @@
       "vendor": "OpenAI",
       "plan": { "usage_multiple": 3, "statement": "3x the GPT-6.2 Astra usage at the same API price", "plans": "ChatGPT Plus, Pro and Business (included usage, Standard speed)", "source": "https://openai.com/index/introducing-gpt-6-3-astra/" },
       "efforts": {
-        "low":    { "index": 43, "usd": 0.39, "tps": 56 },
-        "medium": { "index": 57, "usd": 1.01, "tps": 59 },
-        "high":   { "index": 61, "usd": 1.95, "tps": 57 },
-        "xhigh":  { "index": 62, "usd": 2.74, "tps": 59 },
-        "max":    { "index": 64, "usd": 6.13, "tps": 60 }
+        "low":    { "index": 39, "usd": 0.41, "tps": 55 },
+        "medium": { "index": 54, "usd": 1.20, "tps": 57 },
+        "high":   { "index": 58, "usd": 2.39, "tps": 57 },
+        "xhigh":  { "index": 59, "usd": 3.37, "tps": 54 },
+        "max":    { "index": 61, "usd": 8.06, "tps": 55 }
       }
     }
   ]

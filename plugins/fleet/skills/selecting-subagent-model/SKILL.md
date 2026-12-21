@@ -13,10 +13,10 @@ user wants their fleet used differs between users and is kept as their overrides
 The fleet is the set of models the fleet rules file in force mentions (the user's `fleet.json`),
 and each model's levels are the efforts that file lists for it; `models.json` only supplies the
 benchmark figures. The shipped rules mention: Anthropic — Claude Fable 5.2, Claude Fable 5.1,
-Claude Opus 5.5, Claude Sonnet 5.5, Claude Haiku 5.5; OpenAI — GPT-6.3 Astra, GPT-6.2 Astra,
-GPT-6 Astra, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Luna. A user's rules may name fewer or other
-models. Each
-model is one agent type, `fleet:<model id>` (`fleet:claude-opus-5-5`, `fleet:gpt-6.2-sol`, ...);
+Claude Opus 5.6, Claude Opus 5.5, Claude Sonnet 5.6, Claude Sonnet 5.5, Claude Haiku 5.5; OpenAI —
+GPT-6.3 Astra, GPT-6.2 Astra, GPT-6 Astra, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Luna. A
+user's rules may name fewer or other models. Each
+model is one agent type, `fleet:<model id>` (`fleet:claude-opus-5-6`, `fleet:gpt-6.2-sol`, ...);
 the effort is a parameter of each call, not part of the type. Use the
 agent types the session actually lists: each one's description names the levels its call may
 pass. The guard's rules decide which model and effort pairs a caller may spawn.
@@ -175,9 +175,9 @@ sustains is theirs to say, as an override.
 | Situation | Selection |
 |---|---|
 | Summarise how a module handles retries, both vendors available | Codebase Q&A, Normal: `gpt-6.1-sol`; Simple for a narrow lookup: `gpt-6.2-sol` |
-| The same with OpenAI unavailable | The Anthropic only table, Codebase Q&A, Normal: `claude-fable-5-2` |
+| The same with OpenAI unavailable | The Anthropic only table, Codebase Q&A, Normal: `claude-opus-5-6` |
 | A security review of a diff on an account without Anthropic's security access | The Security row of the Anthropic + OpenAI table: `gpt-6.2-astra`; for a narrow, easily checked pass, Luna at xhigh or above (starred cell) |
-| Fable's quota is spent, Implementation Hard | The next family in the chain: `gpt-6.3-astra` with both vendors, `claude-opus-5-5` with Anthropic only, at an effort set by the task |
+| Fable's quota is spent, Codebase Q&A Hard | The next family in the chain: `gpt-6.1-sol` with both vendors, `claude-opus-5-6` with Anthropic only, at an effort set by the task |
 | Two candidates compared by cost on a ChatGPT Plus plan, one with a "Plan usage" entry in `benchmark.md` that names Plus | Divide that model's API cost per task by its stated multiple before comparing; the other keeps its API cost |
 | The chain says Astra; the user said earlier "no Astra for reviews" | The override wins: take the next family in the chain and mention the conflict |
 | Writing tests | Not in the table: the General row, compared by pair in `benchmark.md` |

@@ -1,6 +1,6 @@
 ---
 name: claude-opus-5-5
-description: "Executor subagent on Claude Opus 5.5. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.0.2, 2026-12-14, by effort (Index, $ per task, output tokens/s): low 35, $0.98, 109; medium 48, $2.45, 107; high 52, $3.46, 110; xhigh 58, $6.05, 113; max 59, $10.04, 115. Follows the prompt literally; does not invent scope."
+description: "Executor subagent on Claude Opus 5.5. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.1, 2026-12-21, by effort (Index, $ per task, output tokens/s): low 32, $1.16, 109; medium 45, $2.91, 111; high 48, $4.17, 110; xhigh 54, $7.40, 114; max 55, $12.22, 119. Follows the prompt literally; does not invent scope."
 model: claude-opus-5-5
 ---
 

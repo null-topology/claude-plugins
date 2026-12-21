@@ -1249,8 +1249,8 @@ def main():
         generate(root, narrow_rules)
         gone = sorted(set(fleet_of(shipped_rules_doc)) - kept(root))
         check("guard/the narrow sync removed the unreachable files",
-              gone == ["claude-fable-5-2", "claude-haiku-5-5", "gpt-6.1-terra", "gpt-6.2-astra",
-                       "gpt-6.2-sol", "gpt-6.3-astra"], gone)
+              gone == ["claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-6",
+                       "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"], gone)
         # A definition a session loaded before a later sync removed it: claude-opus-5-5 has a row in the
         # narrow rules, so its calls are checked against that row with the file gone.
         (root / "agents" / "claude-opus-5-5.md").unlink()

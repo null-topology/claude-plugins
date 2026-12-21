@@ -1,6 +1,6 @@
 ---
 name: claude-haiku-5-5
-description: "Executor subagent on Claude Haiku 5.5. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.0.2, 2026-12-14, provisional, by effort (Index, $ per task, output tokens/s): low 19, $0.12, 221; medium 25, $0.34, 220; high 30, $0.66, 228; xhigh 35, $1.09, 239; max 37, $1.87, 254. Follows the prompt literally; does not invent scope."
+description: "Executor subagent on Claude Haiku 5.5. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.1, 2026-12-21, provisional, by effort (Index, $ per task, output tokens/s): low 17, $0.18, 228; medium 22, $0.46, 230; high 26, $0.84, 231; xhigh 31, $1.33, 242; max 34, $2.28, 260. Follows the prompt literally; does not invent scope."
 model: claude-haiku-5-5
 ---
 
