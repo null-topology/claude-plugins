@@ -60,6 +60,9 @@ This plugin closes the gap from both sides:
   summary. A call that has nothing to do with handoffs costs one short `sh` process. The
   `SessionStart` hook checks the index too, repairs it and points to it in one line (see "The
   index" below).
+- A **`PreToolUse` hook** runs before each Write and refuses one that would create a handoff under
+  a wrong name, so that every new document can be found by its date (see "The name check" below).
+  Any other Write costs one short `sh` process.
 - A **`SessionEnd` hook** runs on `/clear` and leaves a bridge from the session that just ended
   to the one that replaces it, keyed to the process they share. Several sessions in one directory
   never get each other's context (see "Which session was the previous one" below).
@@ -94,7 +97,8 @@ claude plugin install seamless@null-topology
   first reply that installing `jq` would complete the picture. At every session start, resume and
   compaction, you and the agent also get this sentence: "Without jq, edits refresh the index only in
   this session's handoff location. Other directories refresh at the next session start there."
-  `brew install jq` on macOS, `apt install jq` or your distribution's equivalent on Linux, or
+  The names of new handoffs are not checked without `jq`. To install it: `brew install jq` on
+  macOS, `apt install jq` or your distribution's equivalent on Linux, or
   https://jqlang.github.io/jq/.
 
 Claude Code has no install-time hook for plugins, so this check happens at the first session
@@ -441,6 +445,22 @@ is not empty the hook points at its first entry even if the file lies outside th
 scans (for example under a pruned `.worktrees`), and it says "none found" only when both lists
 are empty.
 
+### The name check
+
+Search and restore find a document by the date at the start of its name, so a hook refuses a Write
+that would create one without it. The refusal tells Claude what is wrong, and Claude writes the
+file again under a corrected name. Refused are:
+
+- a name that is not `<YYYY-MM-DD>-<slug>.md` with a real calendar day, or whose slug (the ticket
+  key included) holds anything but ASCII letters, digits, `.`, `_` and `-`, or does not start with
+  a letter or digit;
+- a name whose day differs from the `date` in the document's front matter. A document without a
+  `date` is accepted.
+
+The check covers every new `.md` file directly in a handoff directory of the session, also in a
+custom `SEAMLESS_HANDOFF_DIR`. Another new Markdown file, such as a `README.md`, therefore cannot
+be created there with Write. Files that already exist keep their names and stay editable.
+
 ### The index
 
 Each handoff directory the session-start hook lists holds an `index.tsv`: a header, then one line
@@ -522,6 +542,10 @@ commit `.seamless/`, ignore the generated index, for example with
   start repairs what was missed.
 - **A custom `SEAMLESS_HANDOFF_DIR` with a double quote or a backslash in its path** is refreshed
   only at the next session start, unless the path also contains the word `handoffs`.
+- **The name check sees only the Write tool.** A file created or renamed by a shell command is not
+  checked, a document that already exists never is, and without `jq` nothing is. A custom
+  `SEAMLESS_HANDOFF_DIR` with a double quote or a backslash in its path is not covered either,
+  unless the path contains the word `handoffs`.
 - **The index understands simple front matter:** one-line values, and lists in brackets or as
   indented items. Nested or folded values are not supported and may come out empty or as plain
   text; the documents remain the reference.
@@ -544,8 +568,9 @@ commit `.seamless/`, ignore the generated index, for example with
 plugins/seamless/
 ├── .claude-plugin/plugin.json
 ├── hooks/hooks.json                  SessionEnd "clear", SessionStart "startup|clear|resume|compact", UserPromptSubmit,
-│                                     PostToolUse "Write|Edit|MultiEdit|Bash"
+│                                     PreToolUse "Write", PostToolUse "Write|Edit|MultiEdit|Bash"
 ├── scripts/
+│   ├── check-handoff-name.sh         before a Write: refuses a new handoff under a wrong name
 │   ├── handoff-index.sh              builds index.tsv in one handoff directory
 │   ├── handoff-paths.sh              shared by the hooks: handoff location, eligible directories, freshness
 │   ├── post-tool-index.sh            after a tool call that touches a handoff directory: rebuild its index
@@ -556,7 +581,7 @@ plugins/seamless/
 │   ├── save/SKILL.md                 /seamless:save
 │   ├── restore/SKILL.md              /seamless:restore
 │   └── search/SKILL.md               /seamless:search
-└── tests/index.sh                    tests of the index: "all" or "timing"
+└── tests/index.sh                    tests of the index and the name check: "all" or "timing"
 
 <startup dir>/.seamless/handoffs/     default project handoff documents, and their index.tsv
 $SEAMLESS_HANDOFF_DIR/                optional session directory instead of project or sandbox

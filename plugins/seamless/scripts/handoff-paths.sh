@@ -1,8 +1,8 @@
 #!/bin/sh
-# Shared by the seamless hooks and the index builder: where handoffs live, which directories may
-# get an index, whether an index is current, and the guarded build. POSIX sh, sourced only. The
-# caller sets script_dir to the directory of this file. Functions return values in variables, so
-# that a check of thirty directories does not cost a process for every path.
+# Shared by the seamless hooks and the index builder: where handoffs live, which directories are in
+# scope and may get an index, whether an index is current, and the guarded build. POSIX sh, sourced
+# only. The caller sets script_dir to the directory of this file. Functions return values in
+# variables, so that a check of thirty directories does not cost a process for every path.
 
 nl='
 '
@@ -60,40 +60,44 @@ resolve_handoff_scope() {
   location=$cleaned
 }
 
-index_eligible() {
-  # Whether cleaned directory $1 may hold an index: it exists and belongs to the directories the
-  # SessionStart hook lists. Decided from the path alone, without a walk. Needs
+in_handoff_scope() {
+  # Whether cleaned directory $1 belongs to the handoff directories the SessionStart hook would
+  # list. Decided from the path alone, without a walk; the directory need not exist. Needs
   # resolve_handoff_scope.
   case "$1" in *"$nl"*|*"$cr"*) return 1 ;; esac
-  [ -d "$1" ] || return 1
   [ "$1" = "$location" ] && return 0
   [ -z "$override" ] || return 1
   case "$1" in */.seamless/handoffs) ;; *) return 1 ;; esac
-  ie_root=${1%/.seamless/handoffs}
-  ie_start=${scope_start%/}
-  [ "$ie_root" = "$ie_start" ] && return 0
+  hs_root=${1%/.seamless/handoffs}
+  hs_start=${scope_start%/}
+  [ "$hs_root" = "$hs_start" ] && return 0
   case "$1" in
-    "$ie_start"/*)
+    "$hs_start"/*)
       # A descendant, as in the find of the SessionStart hook: at most seven levels down and
       # outside the pruned trees. That find also prunes a startup directory with such a name.
-      ie_rest="${ie_start##*/}/${1#"$ie_start"/}/"
-      ie_depth=-1
-      while [ -n "$ie_rest" ]; do
-        case "${ie_rest%%/*}" in
+      hs_rest="${hs_start##*/}/${1#"$hs_start"/}/"
+      hs_depth=-1
+      while [ -n "$hs_rest" ]; do
+        case "${hs_rest%%/*}" in
           .git|node_modules|worktrees|.worktrees|.terraform|vendor) return 1 ;;
         esac
-        ie_rest=${ie_rest#*/}
-        ie_depth=$(( ie_depth + 1 ))
+        hs_rest=${hs_rest#*/}
+        hs_depth=$(( hs_depth + 1 ))
       done
-      [ "$ie_depth" -le 7 ]
+      [ "$hs_depth" -le 7 ]
       return ;;
   esac
   [ "${SEAMLESS_ANCESTORS:-}" != 0 ] || return 1
   while :; do
-    ie_start=${ie_start%/*}
-    [ -n "$ie_start" ] && [ "$ie_start" != "$scope_home" ] || return 1
-    [ "$ie_root" = "$ie_start" ] && return 0
+    hs_start=${hs_start%/*}
+    [ -n "$hs_start" ] && [ "$hs_start" != "$scope_home" ] || return 1
+    [ "$hs_root" = "$hs_start" ] && return 0
   done
+}
+
+index_eligible() {
+  # Whether cleaned directory $1 may hold an index: it exists and is in the handoff scope.
+  [ -d "$1" ] && in_handoff_scope "$1"
 }
 
 index_target() {

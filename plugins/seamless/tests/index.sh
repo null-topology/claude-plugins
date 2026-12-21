@@ -1,7 +1,7 @@
 #!/bin/sh
-# Tests for the handoff index: the builder, the PostToolUse hook and the SessionStart hook.
-# POSIX sh with base utilities. jq is optional: without it the routes that need it are skipped,
-# and the output says so.
+# Tests for the handoff index (the builder, the PostToolUse hook and the SessionStart hook) and for
+# the name check of new handoffs (the PreToolUse hook). POSIX sh with base utilities. jq is optional:
+# without it the routes that need it are skipped, and the output says so.
 #
 #   TEST_SHELL=sh   sh tests/index.sh all            all checks; exits nonzero on any mismatch
 #   TEST_SHELL=zsh  zsh --emulate sh tests/index.sh all
@@ -941,9 +941,11 @@ test_baseline() {
 
 # --- PostToolUse ---------------------------------------------------------------------------------
 
+event_name=PostToolUse
+
 payload() {
   # TOOL VALUE [TEXT]: an event as Claude Code sends it. VALUE is the file path or the command,
-  # TEXT the content that is written.
+  # TEXT the content that is written. Only a PostToolUse event has a response.
   p_value=$(json_text "$2")
   p_text=$(json_text "${3:-first line${nl}second line}")
   case "$1" in
@@ -960,8 +962,9 @@ payload() {
       p_input="{\"file_path\":\"$p_value\",\"edits\":[{\"old_string\":\"old\",\"new_string\":\"$p_text\"}]}"
       p_response="{\"filePath\":\"$p_value\",\"edits\":[]}" ;;
   esac
-  printf '{"session_id":"session-1","transcript_path":"%s","cwd":"%s","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"%s","tool_input":%s,"tool_response":%s,"tool_use_id":"toolu_01"}\n' \
-    "$home/.claude/projects/p/session-1.jsonl" "$(json_text "$event_cwd")" "$1" "$p_input" "$p_response"
+  [ "$event_name" = PostToolUse ] && p_response=",\"tool_response\":$p_response" || p_response=""
+  printf '{"session_id":"session-1","transcript_path":"%s","cwd":"%s","permission_mode":"default","hook_event_name":"%s","tool_name":"%s","tool_input":%s%s,"tool_use_id":"toolu_01"}\n' \
+    "$home/.claude/projects/p/session-1.jsonl" "$(json_text "$event_cwd")" "$event_name" "$1" "$p_input" "$p_response"
 }
 
 post() {
@@ -1164,11 +1167,270 @@ test_repair() {
   done
 }
 
+# --- PreToolUse: names of new handoffs -----------------------------------------------------------
+
+check_with() {
+  # NAME SCRIPT: run a name check on the event in $work/input.
+  isolated "$sh" "$2" < "$work/input" > "$work/out" 2> "$work/err"
+  expect "$1: exit code" 0 "$?"
+  expect "$1: stderr" '' "$(cat "$work/err")"
+}
+
+offer() {
+  # NAME PATH [TEXT]: a Write that is about to happen.
+  o_name=$1
+  shift
+  event_name=PreToolUse
+  payload Write "$@" > "$work/input"
+  event_name=PostToolUse
+  check_with "$o_name" "$work/counted/scripts/check-handoff-name.sh"
+}
+
+silent() {
+  # NAME: not one byte, not even an "allow".
+  expect "$1: no output" '' "$(cat "$work/out")"
+  that_not "$1: empty output" [ -s "$work/out" ]
+}
+
+accepted() { offer "$@"; silent "$1"; }
+
+denied() {
+  # NAME PATH PROBLEM [REMEDY]: exactly one JSON document with exactly this decision.
+  d_reason="seamless: nothing was written. $2 would be a new handoff, but $3. A handoff is named <YYYY-MM-DD>-<TICKET>-<slug>.md, or <YYYY-MM-DD>-<slug>.md without a ticket. Repeat the Write with ${4:-a corrected name}."
+  jq -nc --arg reason "$d_reason" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}' > "$work/want"
+  jq -c . "$work/out" > "$work/got" 2>&1
+  same_file "$1: decision" "$work/want" "$work/got"
+}
+
+form='its name is not a day followed by "-" and a slug (ASCII letters, digits, ".", "_" and "-", starting with a letter or digit)'
+
+dated() {
+  # LINE...: front matter with these lines, and a body.
+  printf -- '---\ntask: queue-drain\n'
+  printf '%s\n' "$@"
+  printf -- '---\n# Queue drain\n'
+}
+
+test_names() {
+  if [ "$have_jq" -eq 0 ]; then
+    skip "names of new handoffs: jq is not installed"
+    return 0
+  fi
+  new_project 'names пр'
+  event_cwd=$project
+  rm -rf "$project/.seamless"
+
+  # The first handoff of a project: the directory does not exist yet.
+  for name in 2026-12-05-AB-12-queue-drain.md 2026-12-05-queue-drain.md 2026-12-05-tool-0.37.0.md \
+    2026-12-05-9_a.md 2024-02-29-leap.md 2000-02-29-leap.md 2026-12-31-x.md 2026-08-09-x.md; do
+    accepted "name $name" "$D/$name"
+  done
+  for name in queue-drain.md README.md handoff-queue-drain-2026-12-05.md 2026-12-05.md 2026-12-05-.md \
+    2026-12-05--x.md 2026-12-05-.x.md 2026-12-05_x.md 2026-12-5-x.md 20261205-x.md x2026-12-05-x.md \
+    '2026-12-05-two words.md' 2026-12-05-черга.md 2026-12-05-café.md '2026-12-05-"x".md' \
+    "2026-12-05-x${nl}y.md" "2026-12-05-x.md${nl}y.md" "x${nl}2026-12-05-x.md"; do
+    offer "name $name" "$D/$name"
+    denied "name $name" "$D/$name" "$form"
+  done
+  for name in 2026-13-01 2026-00-10 2026-12-00 2026-12-32 2026-02-30 2026-04-31 2025-02-29 1900-02-29; do
+    offer "day $name" "$D/$name-x.md"
+    denied "day $name" "$D/$name-x.md" "$name in its name is not a calendar day"
+  done
+  that_not "the check creates nothing" [ -e "$project/.seamless" ]
+
+  # The "date" key.
+  day=2026-12-05
+  path=$D/$day-queue-drain.md
+  accepted "no front matter" "$path" "# Queue drain"
+  accepted "empty document" "$path" "$nl"
+  accepted "no date" "$path" "$(dated 'status: active')"
+  for value in "$day" "\"$day\"" "'$day' # today" "${day}T23:30:00Z" "\"$day 08:00\"" soon 2026-02-30 2026-12-041 null ''; do
+    accepted "date: $value" "$path" "$(dated "date: $value")"
+  done
+  accepted "last date wins" "$path" "$(dated 'date: 2026-12-04' "date: $day" 'date: later')"
+  accepted "indented date" "$path" "$(dated 'key_points:' '  date: 2026-12-04')"
+  accepted "date in the body" "$path" "$(dated "date: $day"; echo 'date: 2026-12-04')"
+  accepted "front matter not on the first line" "$path" "$nl$(dated 'date: 2026-12-04')"
+  differs() {
+    # NAME TEXT [DAY]
+    offer "$1" "$path" "$2"
+    denied "$1" "$path" "its name says $day and the \`date\` key in its front matter says ${3:-2026-12-04}; both must be the day the handoff covers" 'a corrected name or `date` key'
+  }
+  for value in 2026-12-04 '"2026-12-04"' "'2026-12-04'" 2026-12-04T23:59:00Z '2026-12-04 08:00 # start'; do
+    differs "date: $value" "$(dated "date: $value")"
+  done
+  differs "one day later" "$(dated 'date: 2026-12-06')" 2026-12-06
+  differs "last date wins, refused" "$(dated "date: $day" 'date: 2026-12-04')"
+  differs "no closing fence" "---${nl}date: 2026-12-04${nl}# Queue drain"
+  filler=$(rep "k: v$nl" 38; echo .)
+  differs "date on line 40" "---$nl${filler%.}date: 2026-12-04$nl---"
+  accepted "date on line 41" "$path" "---$nl${filler%.}k: v${nl}date: 2026-12-04$nl---"
+  event_name=PreToolUse
+  payload Write "$path" "---@CR@${nl}date: 2026-12-04@CR@$nl---@CR@$nl" | sed 's/@CR@/\\r/g' > "$work/input"
+  event_name=PostToolUse
+  check_with "CRLF" "$work/counted/scripts/check-handoff-name.sh"
+  denied "CRLF" "$path" "its name says $day and the \`date\` key in its front matter says 2026-12-04; both must be the day the handoff covers" 'a corrected name or `date` key'
+
+  # Paths.
+  offer "relative path" .seamless/handoffs/notes.md
+  denied "relative path" .seamless/handoffs/notes.md "$form"
+  offer "path that needs cleaning" "$project/x/../.seamless//handoffs/./notes.md"
+  denied "path that needs cleaning" "$project/x/../.seamless//handoffs/./notes.md" "$form"
+  accepted "another extension" "$D/notes.txt"
+  accepted "extension in capitals" "$D/notes.MD"
+  accepted "hidden file" "$D/.notes.md"
+  accepted "subdirectory" "$D/deeper/notes.md"
+  accepted "unrelated Markdown" "$project/README.md"
+  accepted "unrelated Markdown that mentions a handoff" "$project/README.md" "see .seamless/handoffs/notes.md"
+  mkdir -p "$D"
+  offer "directory exists" "$D/notes.md"
+  denied "directory exists" "$D/notes.md" "$form"
+  simple "$D" handoff-queue-drain-2026-12-05.md
+  accepted "existing file with an old name" "$D/handoff-queue-drain-2026-12-05.md"
+  simple "$D" "$day-queue-drain.md"
+  accepted "existing file, another date" "$path" "$(dated 'date: 2026-12-04')"
+  ln -s nowhere "$D/link.md"
+  accepted "symlink to a missing file" "$D/link.md"
+  rm -rf "$project/.seamless"
+  saved=$project
+  project=""
+  offer "startup directory from the event" "$D/notes.md"
+  denied "startup directory from the event" "$D/notes.md" "$form"
+  project=$saved
+
+  # Anything but a readable Write event, and every failure of the check itself.
+  event_name=PreToolUse
+  for tool in Edit MultiEdit; do
+    payload $tool "$D/notes.md" > "$work/input"
+    check_with "$tool" "$work/counted/scripts/check-handoff-name.sh"; silent "$tool"
+  done
+  event_name=PostToolUse
+  for text in '' handoffs '{"tool_name":"Write", handoffs' '["handoffs"]' '{"tool_name":"Write","cwd":"handoffs"}' \
+    '{"tool_name":"Write","tool_input":{"file_path":["handoffs/notes.md"],"content":"x"}}' \
+    '{"tool_name":"Write","tool_input":"handoffs/notes.md"}'; do
+    printf '%s' "$text" > "$work/input"
+    check_with "event $text" "$work/counted/scripts/check-handoff-name.sh"; silent "event $text"
+  done
+  printf '{"tool_name":"Write","cwd":7,"tool_input":{"file_path":"%s","content":7}}' "$(json_text "$D/notes.md")" > "$work/input"
+  check_with "content and cwd of another type" "$work/counted/scripts/check-handoff-name.sh"
+  denied "content and cwd of another type" "$D/notes.md" "$form"
+  double broken-jq jq <<EOF
+printf '%s\n' / '{"hookSpecificOutput":{}}' '$D/notes.md'
+exit 5
+EOF
+  e_path=$work/bin:$work/broken-jq:$PATH
+  accepted "jq that fails" "$D/notes.md"
+  settings
+  mkdir -p "$work/alone"
+  cp "$plugin/scripts/check-handoff-name.sh" "$work/alone/"
+  offer "event for a broken installation" "$D/notes.md"
+  check_with "helper missing" "$work/alone/check-handoff-name.sh"; silent "helper missing"
+  echo 'if then (' > "$work/alone/handoff-paths.sh"
+  check_with "helper with a syntax error" "$work/alone/check-handoff-name.sh"; silent "helper with a syntax error"
+  cp "$plugin/scripts/handoff-paths.sh" "$work/alone/"
+  check_with "complete installation" "$work/alone/check-handoff-name.sh"
+  denied "complete installation" "$D/notes.md" "$form"
+  chmod 000 "$work/alone/handoff-paths.sh"
+  if [ -r "$work/alone/handoff-paths.sh" ]; then
+    skip "unreadable helper: this user can read any file"
+  else
+    check_with "helper unreadable" "$work/alone/check-handoff-name.sh"; silent "helper unreadable"
+  fi
+
+  # An unrelated Write ends before jq.
+  double logged-jq jq <<EOF
+echo jq >> '$work/jq.log'
+exec jq "\$@"
+EOF
+  e_path=$work/bin:$work/logged-jq:$PATH
+  : > "$work/jq.log"
+  accepted "unrelated Write" "$project/src/main.js"
+  e_override=$home/notes/ho
+  accepted "unrelated Write with an override" "$project/src/main.md"
+  expect "unrelated Write: jq not started" '' "$(cat "$work/jq.log")"
+  offer "Write in the override" "$e_override/notes.md"
+  denied "Write in the override" "$e_override/notes.md" "$form"
+  expect "Write in the override: jq started once" jq "$(cat "$work/jq.log")"
+  settings
+}
+
+test_names_nojq() {
+  new_project names-nojq
+  event_cwd=$project
+  e_path=$path_nojq
+  accepted "wrong name without jq" "$D/notes.md"
+  accepted "right name without jq" "$D/2026-12-05-queue-drain.md"
+  e_override=$home/notes/ho
+  accepted "override without jq" "$e_override/notes.md"
+  settings
+}
+
+scope_is() {
+  # NAME YES|NO DIRECTORY...: whether the name check covers these directories, before and after
+  # they exist, and whether an index may be built there once they do. All three must agree.
+  s_name=$1
+  s_want=$2
+  shift 2
+  for s_dir in "$@"; do
+    [ ! -e "$s_dir" ] || rm -rf "$s_dir"
+    s_got=""
+    offer "$s_name: $s_dir" "$s_dir/notes.md"
+    if grep -q '"deny"' "$work/out"; then s_got=yes; else s_got=no; fi
+    isolated "$sh" "$work/eligible.sh" "$s_dir" && s_got="$s_got missing-yes" || s_got="$s_got missing-no"
+    mkdir -p "$s_dir"
+    offer "$s_name: $s_dir" "$s_dir/notes.md"
+    if grep -q '"deny"' "$work/out"; then s_got="$s_got yes"; else s_got="$s_got no"; fi
+    isolated "$sh" "$work/eligible.sh" "$s_dir" && s_got="$s_got index-yes" || s_got="$s_got index-no"
+    expect "$s_name: $s_dir" "$s_want missing-no $s_want index-$s_want" "$s_got"
+  done
+}
+
+test_name_scope() {
+  if [ "$have_jq" -eq 0 ]; then
+    skip "scope of the name check: jq is not installed"
+    return 0
+  fi
+  cat > "$work/eligible.sh" <<EOF
+script_dir='$plugin/scripts'
+. "\$script_dir/handoff-paths.sh"
+resolve_handoff_scope "\$CLAUDE_PROJECT_DIR"
+index_eligible "\$1"
+EOF
+  new_project name-scope/start
+  event_cwd=$project
+  above=$home/area/name-scope/.seamless/handoffs
+  below=$project/1/2/3/4/5/.seamless/handoffs
+  scope_is "default" yes "$D" "$above" "$home/area/.seamless/handoffs" "$below" "$project/під проєкт/.seamless/handoffs"
+  scope_is "default" no "$home/.seamless/handoffs" "$work/.seamless/handoffs" "$project-2/.seamless/handoffs" \
+    "$project/1/2/3/4/5/6/.seamless/handoffs" "$project/handoffs" "$project/.claude/handoffs" "$D/deeper" \
+    "$project/x${nl}y/.seamless/handoffs"
+  for name in .git node_modules worktrees .worktrees .terraform vendor; do
+    scope_is "pruned" no "$project/$name/x/.seamless/handoffs"
+  done
+  e_ancestors=0
+  scope_is "ancestors off" yes "$D" "$below"
+  scope_is "ancestors off" no "$above"
+  settings
+  e_override='~/notes/x/../handoff-notes/'
+  scope_is "override" yes "$home/notes/handoff-notes"
+  scope_is "override" no "$D" "$above" "$below" "$home/notes/handoff-notes/sub" "$home/notes"
+  e_override=.claude/handoffs
+  scope_is "relative override" yes "$project/.claude/handoffs"
+  settings
+  e_sandbox=$work/box
+  scope_is "sandbox" yes "$work/box/workspace/handoffs" "$D" "$above" "$below"
+  scope_is "sandbox" no "$work/box/handoffs"
+  settings
+}
+
 test_wiring() {
   if [ "$have_jq" -eq 0 ]; then
     skip "hooks.json: jq is not installed"
     return 0
   fi
+  expect "hooks.json: PreToolUse entry" \
+    '[{"matcher":"Write","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/scripts/check-handoff-name.sh\"","timeout":5}]}]' \
+    "$(jq -c .hooks.PreToolUse "$plugin/hooks/hooks.json")"
   expect "hooks.json: PostToolUse entry" \
     '[{"matcher":"Write|Edit|MultiEdit|Bash","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/scripts/post-tool-index.sh\"","timeout":5}]}]' \
     "$(jq -c .hooks.PostToolUse "$plugin/hooks/hooks.json")"
@@ -1225,10 +1487,22 @@ big_directory() {
 }
 
 quiet_post() { isolated "$sh" "$work/counted/scripts/post-tool-index.sh" < "$work/input" > /dev/null 2>&1; }
+quiet_check() { isolated "$sh" "$work/counted/scripts/check-handoff-name.sh" < "$work/input" > /dev/null 2>&1; }
 
-unrelated_events() {
+two_hundred() {
+  # COMMAND
   n=0
-  while [ $n -lt 200 ]; do n=$(( n + 1 )); quiet_post; done
+  while [ $n -lt 200 ]; do n=$(( n + 1 )); "$1"; done
+}
+
+unrelated() {
+  # NAME COMMAND: 200 events that have nothing to do with handoffs, already in $work/input.
+  timed two_hundred "$2"
+  total=$(cat "$work/times")
+  : > "$work/times"
+  printf '%-52s total %s ms, mean %s.%s ms  target 15 ms\n' "200 unrelated $1 events" \
+    "$total" "$(( total / 200 ))" "$(( total % 200 / 20 ))"
+  [ "$total" -lt 3000 ] || echo "OVER TARGET: unrelated $1 events"
 }
 
 run_timing() {
@@ -1236,12 +1510,11 @@ run_timing() {
   new_project timing
   event_cwd=$project
   payload Edit "$project/src/main.js" > "$work/input"
-  timed unrelated_events
-  total=$(cat "$work/times")
-  : > "$work/times"
-  printf '%-52s total %s ms, mean %s.%s ms  target 15 ms\n' "200 unrelated Edit events" \
-    "$total" "$(( total / 200 ))" "$(( total % 200 / 20 ))"
-  [ "$total" -lt 3000 ] || echo "OVER TARGET: unrelated events"
+  unrelated "Edit (after)" quiet_post
+  event_name=PreToolUse
+  payload Write "$project/src/main.js" > "$work/input"
+  event_name=PostToolUse
+  unrelated "Write (before)" quiet_check
 
   big_directory "$D"
   for i in 1 2 3 4 5; do timed build "350 documents" "$D"; done
@@ -1308,6 +1581,9 @@ else
   test_events_jq
   test_events_nojq
   test_repair
+  test_names
+  test_names_nojq
+  test_name_scope
   test_wiring
 fi
 printf '%s (%s): %s checks, %s failed, %s skipped\n' "$mode" "$interpreter" "$checks" "$failures" "$skipped"
