@@ -45,8 +45,10 @@ is the `Startup directory:` line, else the primary working directory in the syst
 does not. Date first, so a plain `ls` sorts chronologically. The date is the **day the file
 covers** (local date, `date +%F`) and equals the `date` key of its front matter. The slug, and the
 ticket key when there is one, stay the same for every daily file of the task; only the date
-changes from one file to the next. The slug holds only ASCII letters, digits, `.`, `_` and `-`. A
-hook refuses a Write of a new handoff whose name or `date` breaks this: correct it and write again.
+changes from one file to the next. The slug holds only ASCII letters, digits, `.`, `_` and `-` and
+starts with a letter or digit; an older slug that breaks this is corrected in the task's next new
+file. A hook refuses a Write of a new handoff whose name or `date` breaks these rules: correct it
+and write again, and correct the `next` of the old file too if it already names the refused one.
 
 Before creating a file, look for the task's existing handoff only in the `Handoff search:` scope
 (or its fallback above) and among the files the chain lists as "kept by", wherever they are.

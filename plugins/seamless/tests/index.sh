@@ -1247,6 +1247,9 @@ test_names() {
   for value in "$day" "\"$day\"" "'$day' # today" "${day}T23:30:00Z" "\"$day 08:00\"" soon 2026-02-30 2026-12-041 null ''; do
     accepted "date: $value" "$path" "$(dated "date: $value")"
   done
+  for value in '"2026-12-04' "'2026-12-04 # start" "\"2026-12-04'"; do
+    accepted "unclosed quote: $value" "$path" "$(dated "date: $day" "date: $value")"
+  done
   accepted "last date wins" "$path" "$(dated 'date: 2026-12-04' "date: $day" 'date: later')"
   accepted "indented date" "$path" "$(dated 'key_points:' '  date: 2026-12-04')"
   accepted "date in the body" "$path" "$(dated "date: $day"; echo 'date: 2026-12-04')"

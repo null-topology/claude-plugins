@@ -62,7 +62,7 @@ This plugin closes the gap from both sides:
   index" below).
 - A **`PreToolUse` hook** runs before each Write and refuses one that would create a handoff under
   a wrong name, so that every new document can be found by its date (see "The name check" below).
-  Any other Write costs one short `sh` process.
+  A Write that has nothing to do with handoffs costs one short `sh` process.
 - A **`SessionEnd` hook** runs on `/clear` and leaves a bridge from the session that just ended
   to the one that replaces it, keyed to the process they share. Several sessions in one directory
   never get each other's context (see "Which session was the previous one" below).
@@ -458,8 +458,9 @@ file again under a corrected name. Refused are:
   `date` is accepted.
 
 The check covers every new `.md` file directly in a handoff directory of the session, also in a
-custom `SEAMLESS_HANDOFF_DIR`. Another new Markdown file, such as a `README.md`, therefore cannot
-be created there with Write. Files that already exist keep their names and stay editable.
+custom `SEAMLESS_HANDOFF_DIR`; hidden files are left alone. Another new Markdown file, such as a
+`README.md`, therefore cannot be created there with Write. Files that already exist keep their
+names and stay editable.
 
 ### The index
 
@@ -540,12 +541,11 @@ commit `.seamless/`, ignore the generated index, for example with
   with spaces, variables or shell punctuation, or a directory written with a trailing slash, may
   not be recognised, and a command that only reads a handoff can cause a rebuild. The next session
   start repairs what was missed.
-- **A custom `SEAMLESS_HANDOFF_DIR` with a double quote or a backslash in its path** is refreshed
-  only at the next session start, unless the path also contains the word `handoffs`.
+- **A custom `SEAMLESS_HANDOFF_DIR` with a double quote or a backslash in its path** may be
+  refreshed only at the next session start, and new names in it may go unchecked. Neither happens
+  when the path contains the word `handoffs`.
 - **The name check sees only the Write tool.** A file created or renamed by a shell command is not
-  checked, a document that already exists never is, and without `jq` nothing is. A custom
-  `SEAMLESS_HANDOFF_DIR` with a double quote or a backslash in its path is not covered either,
-  unless the path contains the word `handoffs`.
+  checked, a document that already exists never is, and without `jq` nothing is.
 - **The index understands simple front matter:** one-line values, and lists in brackets or as
   indented items. Nested or folded values are not supported and may come out empty or as plain
   text; the documents remain the reference.

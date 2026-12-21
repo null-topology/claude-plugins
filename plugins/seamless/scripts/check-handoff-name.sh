@@ -44,14 +44,14 @@ event=$(printf '%s' "$input" | jq -r '
     | $m >= 1 and $m <= 12 and $d >= 1 and $d <= $days[$m - 1];
 
   # The day the last usable "date" key starts with, else null. Keys are read as for the index:
-  # lines 2-40, up to the closing fence if there is one.
+  # lines 2-40, up to the closing fence if there is one; a quote that is never closed is no value.
   def date_key:
     if type != "string" then null
     else
       split("\n")[:40] | map(rtrimstr("\r"))
       | if .[0] == "---" then .[1:] else [] end
       | .[:(index("---") // length)]
-      | map(capture("\\Adate:[ \t]*[\"\u0027]?(?<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?![0-9])")
+      | map(capture("\\Adate:[ \t]*(?:\"(?=[^\"]*\")|\u0027(?=[^\u0027]*\u0027)|)(?<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?![0-9])")
             | .day | select(real_day))
       | last
     end;
