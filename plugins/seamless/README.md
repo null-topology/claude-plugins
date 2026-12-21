@@ -55,11 +55,11 @@ This plugin closes the gap from both sides:
   added to `CLAUDE.md`. A new session (`startup`) has no predecessor, and none is guessed. On
   `resume` and `compact` the same hook reminds the session to load the save skill and gives it
   the handoff location and search scope; on `resume` it adds the predecessors' handoffs.
-- A **`PostToolUse` hook** runs after each Write, Edit and Bash call and keeps `index.tsv` in the
-  handoff directories current: one line per document with its dates, status, task, links and
-  summary. A call that has nothing to do with handoffs costs one short `sh` process. The
-  `SessionStart` hook checks the index too, repairs it and points to it in one line (see "The
-  index" below).
+- A **`PostToolUse` hook** runs after each Write, Edit, MultiEdit and Bash call and keeps
+  `index.tsv` in the handoff directories current: one line per document with its dates, status,
+  task, links and summary. A call that has nothing to do with handoffs costs one short `sh`
+  process. The `SessionStart` hook checks the index too, repairs it and points to it in one line
+  (see "The index" below).
 - A **`PreToolUse` hook** runs before each Write and refuses one that would create a handoff under
   a wrong name, so that every new document can be found by its date (see "The name check" below).
   A Write that has nothing to do with handoffs costs one short `sh` process.
