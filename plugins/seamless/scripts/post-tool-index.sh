@@ -6,7 +6,8 @@
 # awk. After that:
 #   Write, Edit, MultiEdit  the directory of the edited *.md file;
 #   Bash                    the handoff location plus every handoff directory the command names,
-#                           read as plain text: nothing is expanded, and a "cd" is not followed;
+#                           read as plain text: a "cd" is not followed, and a path that starts with
+#                           a variable, as in "$DIR/handoffs/a.md", is taken for the location;
 #   without jq              the handoff location only, whatever the call was.
 # Only directories the SessionStart hook would list are touched, and there is no directory walk.
 # Whatever this misses is repaired at the next session start there.
@@ -17,7 +18,7 @@ exec >/dev/null 2>&1
 
 input=$(cat)
 case "$input" in
-  *handoffs*) named=1 ;;
+  *handoffs*|*SEAMLESS_HANDOFF_DIR*) named=1 ;;
   *) named=0; [ -n "${SEAMLESS_HANDOFF_DIR:-}" ] || exit 0 ;;
 esac
 
@@ -82,14 +83,19 @@ case "$tool" in
     ;;
   Bash)
     touched=$nl
-    [ -n "$override" ] && case "$value" in *"$override"*) touched=$nl$override$nl ;; esac
-    names=$(printf '%s\n' "$value" | env LC_ALL=C awk '{
-      n = split($0, word, /[ \t\r"\047]+/)
-      for (i = 1; i <= n; i++) if (word[i] ~ /(^|\/)handoffs(\/[^\/]+[.]md)?$/) print word[i]
-    }')
+    [ -n "$override" ] && case "$value" in
+      *"$override"*|*SEAMLESS_HANDOFF_DIR*) touched=$nl$override$nl ;;
+    esac
+    # A lone "$" stands for a path that starts with a variable.
+    names=$(printf '%s\n' "$value" | env LC_ALL=C awk '
+      /\$[^ \t\r]*handoffs/ { print "$" }
+      {
+        n = split($0, word, /[ \t\r"\047]+/)
+        for (i = 1; i <= n; i++) if (word[i] ~ /(^|\/)handoffs(\/[^\/]+[.]md)?$/) print word[i]
+      }')
     while IFS= read -r name; do
       [ -n "$name" ] || continue
-      case "$name" in *.md) name=${name%/*} ;; esac
+      case "$name" in \$) name=$location ;; *.md) name=${name%/*} ;; esac
       absolute "$name"
       index_eligible "$cleaned" || continue
       case "$touched" in *"$nl$cleaned$nl"*) ;; *) touched="$touched$cleaned$nl" ;; esac

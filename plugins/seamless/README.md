@@ -537,10 +537,11 @@ commit `.seamless/`, ignore the generated index, for example with
   directory. That check compares file names and mtimes, so an edit that keeps both, or falls in the
   same second as the last build, is missed until the next write to that directory; so is a changed
   timezone. Two sessions writing at once may leave the older of two builds in place until then.
-- **Shell commands are read as plain text.** Nothing is expanded and `cd` is not followed. A path
-  with spaces, variables or shell punctuation, or a directory written with a trailing slash, may
-  not be recognised, and a command that only reads a handoff can cause a rebuild. The next session
-  start repairs what was missed.
+- **Shell commands are read as plain text.** `cd` is not followed, and a path that starts with a
+  variable, such as `$DIR/handoffs/x.md`, is taken for this session's handoff location. A path with
+  spaces or shell punctuation, or a directory written with a trailing slash, may not be recognised,
+  and a command that only reads a handoff can cause a rebuild. The next session start repairs what
+  was missed.
 - **A custom `SEAMLESS_HANDOFF_DIR` with a double quote or a backslash in its path** may be
   refreshed only at the next session start, and new names in it may go unchecked. Neither happens
   when the path contains the word `handoffs`.

@@ -52,9 +52,12 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Only the finished file is made next to the index, for the rename. The work files, which several
+# processes write in turn, go to the system's temporary directory: on a directory shared with a
+# container (seen with Docker Desktop) such a file can come back with lines missing.
 index_tmp=$(mktemp "${dir%/}/.index.tsv.XXXXXXXX") || exit 4
-rows_tmp=$(mktemp "${dir%/}/.index.rows.XXXXXXXX") || exit 4
-dates_tmp=$(mktemp "${dir%/}/.index.dates.XXXXXXXX") || exit 4
+rows_tmp=$(mktemp "${TMPDIR:-/tmp}/seamless-rows.XXXXXXXX") || exit 4
+dates_tmp=$(mktemp "${TMPDIR:-/tmp}/seamless-dates.XXXXXXXX") || exit 4
 
 # The stat flavour is detected once on a known file. On GNU and busybox "stat -f" describes the
 # file system, so the exit code alone does not tell them apart: the output must be a date.
@@ -303,8 +306,7 @@ for file in "${dir%/}"/*.md; do
 done
 if [ $# -gt 0 ]; then project "$@" || exit 5; fi
 
-printf '%s\n' "$index_header" > "$index_tmp" || exit 6
-sort -t "$tab" -k1,1r -k6,6 "$rows_tmp" >> "$index_tmp" || exit 6
+{ printf '%s\n' "$index_header" && sort -t "$tab" -k1,1r -k6,6 "$rows_tmp"; } > "$index_tmp" || exit 6
 # A write cut short, on a full disk for example, does not always show in an exit code.
 lines=$(wc -l < "$index_tmp") || exit 6
 [ "$lines" -eq $(( total + 1 )) ] || exit 6

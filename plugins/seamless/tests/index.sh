@@ -544,7 +544,18 @@ EOF
   e_path=$work/bin:$work/fail-sort:$PATH; keeps "failed sort" 6
   e_path=$work/bin:$work/fail-mv:$PATH; keeps "failed rename" 7
   e_path=$work/bin:$work/short-stat:$PATH; keeps "stat without a line for every document" 5
+  # Work files stay out of the handoff directory: on a directory shared with a container, a file
+  # that several processes rewrite in turn can come back damaged. None may be left behind.
+  double term-sort mktemp <<EOF
+made=\$(mktemp "\$@") || exit
+printf '%s\n' "\$made" | tee -a '$work/made'
+EOF
+  : > "$work/made"
   e_path=$work/bin:$work/term-sort:$PATH; keeps "TERM during a build" 143
+  expect "TERM during a build: work files" 3 "$(wc -l < "$work/made" | tr -d ' ')"
+  expect "TERM during a build: made in the handoff directory" 1 "$(grep -cF "$D/" "$work/made")"
+  expect "TERM during a build: left anywhere" '' \
+    "$(while IFS= read -r made; do [ ! -e "$made" ] || printf '%s\n' "$made"; done < "$work/made")"
   settings
   chmod 000 "$D/2026-12-15-one.md"
   if [ -r "$D/2026-12-15-one.md" ]; then
@@ -1042,6 +1053,11 @@ test_events_jq() {
   post Bash "ls other/handoffs"; built "Bash, unrelated directory"
   post Bash 'rm -- "$item"'; built "Bash, nothing recognizable"
   post Bash 'echo handoffs are great'; built "Bash, the word alone"
+  post Bash 'echo "$item" handoffs'; built "Bash, a variable and the word"
+  # A variable is not expanded; a path that starts with one is taken for the location.
+  post Bash 'rm "$BASE"/workspace/handoffs/2026-12-15-*.md'; built "Bash, quoted variable" "$D"
+  post Bash 'rm $BASE/.seamless/handoffs/one.md'; built "Bash, bare variable" "$D"
+  post Bash 'mv "${BASE:?}/handoffs/a.md" b/.seamless/handoffs/b.md'; built "Bash, variable and path" "$D" "$b"
   event_cwd=$project/a
   post Bash "rm .seamless/handoffs/a.md"; built "Bash from a subdirectory" "$D" "$a"
   event_cwd=$project
@@ -1064,6 +1080,7 @@ test_events_jq() {
   post Write "$D/a.md"; built "Write outside the override"
   post Bash "mv '$notes/a.md' /elsewhere/"; built "Bash with the override" "$notes"
   post Bash "rm .seamless/handoffs/a.md"; built "Bash outside the override"
+  post Bash 'rm "$SEAMLESS_HANDOFF_DIR/a.md"'; built "Bash, override by its variable" "$notes"
   e_override=.claude/handoffs
   post Write "$project/.claude/handoffs/a.md"; built "override in .claude" "$project/.claude/handoffs"
   settings
@@ -1107,6 +1124,7 @@ test_events_nojq() {
   mkdir -p "$e_override"
   post Bash "ls $home/notes/ho"; built "override without jq" "$home/notes/ho"
   post Bash "ls $home/notes"; built "unrelated Bash with an override, without jq"
+  post Bash 'rm "$SEAMLESS_HANDOFF_DIR/a.md"'; built "override by its variable, without jq" "$home/notes/ho"
   e_override=""
   rm -rf "$D"
   post Write "$D/a.md"; built "missing location without jq"
