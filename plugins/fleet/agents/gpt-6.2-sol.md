@@ -1,6 +1,6 @@
 ---
 name: gpt-6.2-sol
-description: "Executor subagent on GPT-6.2 Sol. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.1, 2026-12-21, by effort (Index, $ per task, output tokens/s): low 36, $0.22, 65; medium 48, $0.47, 69; high 51, $0.65, 69; xhigh 52, $0.73, 69; max 54, $1.14, 68. Follows the prompt literally; does not invent scope."
+description: "Executor subagent on GPT-6.2 Sol. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.1.1, 2026-12-26, by effort (Index, $ per task, output tokens/s): low 36, $0.22, 64; medium 48, $0.47, 65; high 51, $0.65, 67; xhigh 52, $0.73, 67; max 54, $1.14, 66. Follows the prompt literally; does not invent scope."
 model: gpt-6.2-sol
 ---
 

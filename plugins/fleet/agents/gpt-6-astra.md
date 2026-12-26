@@ -1,6 +1,6 @@
 ---
 name: gpt-6-astra
-description: "Executor subagent on GPT-6 Astra. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.1, 2026-12-21, by effort (Index, $ per task, output tokens/s): low not published, not published, 60; medium not published, not published, 66; high not published, not published, 63; xhigh not published, not published, 61; max not published, not published, 63. Follows the prompt literally; does not invent scope."
+description: "Executor subagent on GPT-6 Astra. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.1.1, 2026-12-26, by effort (Index, $ per task, output tokens/s): low not published, not published, 58; medium not published, not published, 65; high not published, not published, 59; xhigh not published, not published, 62; max not published, not published, 58. Follows the prompt literally; does not invent scope."
 model: gpt-6-astra
 ---
 

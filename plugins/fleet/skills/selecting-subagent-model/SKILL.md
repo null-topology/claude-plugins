@@ -7,7 +7,8 @@ description: Use when choosing or revising a sub-agent model and reasoning effor
 
 Pick a model family for the kind of work from measured evidence, set the effort from the task,
 and apply what the user has said about their own fleet. This skill carries data and the rules for
-reading it. The only judgment in it is marked as such: a starred cell in the routing table. How a
+reading it. The only judgment in it is marked as such in the routing table: a starred cell, and a
+model marked †, which takes its predecessor's place before it has been measured for the class. How a
 user wants their fleet used differs between users and is kept as their overrides, not here.
 
 The fleet is the set of models the fleet rules file in force mentions (the user's `fleet.json`),
@@ -47,7 +48,7 @@ pass. The guard's rules decide which model and effort pairs a caller may spawn.
    tendencies cost a task and how to brief each.
 7. **State the choice**: `subagent_type: fleet:<model id>`, `effort: <named level>` and a
    one-line reason, in the orchestration's existing format. Name material uncertainty: a thin or
-   starred cell, a conflict with an override. Then make the call as
+   starred cell, a model marked †, a conflict with an override. Then make the call as
    [Passing the choice](#passing-the-choice) says.
 
 ## Passing the choice
@@ -180,7 +181,7 @@ sustains is theirs to say, as an override.
 | Fable's quota is spent, Codebase Q&A Hard | The next family in the chain: `gpt-6.1-sol` with both vendors, `claude-opus-5-6` with Anthropic only, at an effort set by the task |
 | Two candidates compared by cost on a ChatGPT Plus plan, one with a "Plan usage" entry in `benchmark.md` that names Plus | Divide that model's API cost per task by its stated multiple before comparing; the other keeps its API cost |
 | The chain says Astra; the user said earlier "no Astra for reviews" | The override wins: take the next family in the chain and mention the conflict |
-| Writing tests | Not in the table: the General row, compared by pair in `benchmark.md` |
+| Writing routine tests | The Tests row names the same models in every column and no cheap one: compare pairs in `benchmark.md` for a cheaper model and say the evidence is thin |
 | A cell rests on one source (see the evidence table) | Take it as a starting point, compare pairs in `benchmark.md`, say the evidence is thin |
 | A result failed because an input file was absent | Obtain the input; do not raise the effort to guess its contents |
 | A cache-heavy invocation | Do not compute subscription charges from API cache prices; only a vendor's stated plan allowance adjusts a comparison |

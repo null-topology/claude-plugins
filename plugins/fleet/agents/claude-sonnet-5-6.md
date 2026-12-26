@@ -1,6 +1,6 @@
 ---
 name: claude-sonnet-5-6
-description: "Executor subagent on Claude Sonnet 5.6. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.1, 2026-12-21, by effort (Index, $ per task, output tokens/s): low 46, $0.55, not published; medium 49, $0.73, not published; high 54, $1.40, not published; xhigh 57, $2.80, not published; max 59, $7.82, not published. Follows the prompt literally; does not invent scope."
+description: "Executor subagent on Claude Sonnet 5.6. The caller passes a named effort on every Agent call: low, medium, high, xhigh or max, chosen with fleet:selecting-subagent-model; never lower or higher. Benchmark Artificial Analysis Intelligence Index v5.1.1, 2026-12-26, by effort (Index, $ per task, output tokens/s): low 46, $0.56, 156; medium 49, $0.74, 156; high 54, $1.42, 160; xhigh 57, $2.84, 162; max 59, $7.96, 170. Follows the prompt literally; does not invent scope."
 model: claude-sonnet-5-6
 ---
 
