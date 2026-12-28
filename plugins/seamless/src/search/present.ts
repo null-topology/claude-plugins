@@ -56,7 +56,7 @@ const projectOf = (dir: string): string => oneLine(dir.replace(/\/\.seamless\/ha
 
 /** A path is not cut, since a part of it opens nothing. */
 const fileLine = (file: HandoffRow, ...more: string[]): string =>
-  `${[quote(file.date) || 'no date', file.status || 'no status', ...more].join(', ')}: ${oneLine(file.path)}`;
+  `${[quote(file.date) || 'no date', quote(file.status) || 'no status', ...more].join(', ')}: ${oneLine(file.path)}`;
 
 function linesOf(db: DatabaseSync, { task, file, closeness }: Ranked, query: Query, withCloseness: boolean): string[] {
   const named = withCloseness && closeness !== undefined ? [`closeness ${closeness.toFixed(2)}`] : [];

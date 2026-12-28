@@ -152,6 +152,7 @@ describe('renderHits', () => {
       need: { [`retry ${lie}`]: 0.9 }, decision: { [lie]: 0.8 }, finding: { [`f ${lie}`]: 0.7 },
     }, { task: lie, date: lie });
     addHandoff(db, { path: `${OWN}/2026-01-02-b.md`, title: 'retry', summary: lie, task: `- ${lie}` });
+    db.prepare('UPDATE handoff SET status = ?').run(lie);
     const { text, shown } = render(db);
     assert.equal(shown, 2);
     assert.doesNotMatch(text.replaceAll('\n', ''), /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u);
