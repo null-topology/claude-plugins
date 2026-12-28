@@ -15,12 +15,11 @@ import { recordFailure, type Unavailable } from '../store/directory.ts';
 import { explain } from '../store/explain.ts';
 import type { DatabaseSync } from '../store/sqlite.ts';
 import { openStore } from '../store/store.ts';
-import { history, search, similar, unfinished } from './answers.ts';
+import { history, MAX_LIMIT, search, similar, STILL_READING, unfinished } from './answers.ts';
 
 const MAX_SENTENCES = 10;
 const MAX_TEXT = 500;
 const MAX_PATH = 4096;
-const MAX_LIMIT = 20;
 /** Milliseconds for the vectors of one question. It takes about 500; then the words have to do. */
 const EMBED_MS = 10_000;
 
@@ -46,11 +45,11 @@ const path = z
   .refine((value) => value.startsWith('/'), 'must be absolute, as the other answers of these tools give it');
 const sentences = z.array(words).max(MAX_SENTENCES, `must be at most ${MAX_SENTENCES} sentences`).optional();
 
-function whole(max: number) {
-  const message = `must be a whole number from 1 to ${max}`;
-  return z.number(message).int(message).min(1, message).max(max, message);
+function whole(min: number, max: number) {
+  const message = `must be a whole number from ${min} to ${max}`;
+  return z.number(message).int(message).min(min, message).max(max, message);
 }
-const limit = whole(MAX_LIMIT).default(5).describe('Most tasks per group (own, above, other projects), 1 to 20');
+const limit = whole(1, MAX_LIMIT).default(5).describe('Most tasks per group (own, above, other projects), 1 to 20');
 
 const FILTERS = ['query', 'status', 'ticket', 'task', 'project', 'since', 'until'] as const;
 
@@ -67,7 +66,7 @@ const SCHEMAS = {
     .refine(({ need, work }) => (need?.length ?? 0) + (work?.length ?? 0) > 0, 'give at least one sentence in `need` or `work`'),
   search: z
     .strictObject({
-      query: words.optional().describe('What to look for, in English: a question or keywords of three letters or more'),
+      query: words.optional().describe('What to look for, in English: a question or keywords of three letters or more. Ticket keys and file names are found by `ticket` and `task`, not by this'),
       status: z.enum(STATUSES, `must be one of ${STATUSES.join(', ')}`).optional().describe('Status of the newest file of the task'),
       ticket: filter.describe('The whole ticket key, in upper or lower case'),
       task: filter.describe('A part of the task key or of the file name'),
@@ -82,9 +81,10 @@ const SCHEMAS = {
     path: path.describe('Absolute path of any handoff file of the task'),
   }),
   unfinished: z.strictObject({
-    older_than_days: whole(36_500).optional().describe('Only tasks untouched for this many days or more'),
+    older_than_days: whole(1, 36_500).optional().describe('Only tasks untouched for this many days or more'),
     without_status: z.boolean().default(false).describe('true: list instead the tasks whose newest file has no status, mostly old ones'),
     limit,
+    skip: whole(0, 1_000_000).default(0).describe('Pass over so many tasks of each group, the longest untouched ones. An answer that leaves tasks out names the number that shows the next ones'),
   }),
 } as const;
 
@@ -99,9 +99,9 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   search:
     'Search the handoffs of earlier sessions by an English query, by status, ticket, task, project or date, or by several of these at once. '
     + 'Call it when the user refers to past work or you need to know what was done, decided or found. '
-    + 'With a query it returns the best matching tasks, each with the path, line number and heading of the best line; without one, all tasks that pass the filters, newest first, with their summaries.',
+    + 'With a query it returns the best matching tasks, each with its path and, where a line of the file shares a word with the query, the best line with its number and heading; without one, all tasks that pass the filters, newest first, with their summaries.',
   history:
-    'Show how one task went from day to day: its handoff files, newest first, with status, decisions and findings, and the latest summary. '
+    'Show how one task went from day to day: its handoff files, newest first, with status, decisions and findings, and the summary of the newest file. '
     + 'Call it with a path from another answer before you continue or repeat that work.',
   unfinished:
     'List the tasks nobody has closed, the longest untouched first: those whose newest handoff is active, or frozen without a next one. '
@@ -126,6 +126,8 @@ export interface ToolDeps {
   /** Path of the command line's bundle, for the advice to run it. */
   readonly cli: string;
   embed(settings: Settings, texts: readonly string[], timeoutMs: number): Promise<Float32Array[] | undefined>;
+  /** Whether the handoffs that were there when the server started have been taken in. */
+  caughtUp(): boolean;
 }
 
 export interface Answer {
@@ -147,7 +149,7 @@ function parse<S extends z.ZodType>(schema: S, args: unknown): z.output<S> {
   throw new Refusal(`Wrong arguments: ${quote([...(at.length > 0 ? [at.join('.')] : []), message].join(': '))}`);
 }
 
-export function createTools({ settings, cli, embed }: ToolDeps): { call(name: string, args: unknown): Promise<Answer> } {
+export function createTools({ settings, cli, embed, caughtUp }: ToolDeps): { call(name: string, args: unknown): Promise<Answer> } {
   const scope = resolveScope(settings);
 
   const unavailable = (state: Unavailable): Refusal =>
@@ -173,28 +175,31 @@ export function createTools({ settings, cli, embed }: ToolDeps): { call(name: st
     return embed(settings, texts, EMBED_MS);
   }
 
+  /** What was just read from the database, marked when that does not hold everything yet. */
+  const asOfNow = (answer: string): string => (caughtUp() ? answer : `${answer}\n${STILL_READING}`);
+
   const tools: Record<ToolName, (args: unknown) => string | Promise<string>> = {
     async similar(input) {
       const args = parse(SCHEMAS.similar, input);
       const texts = [...(args.subject ?? []), ...(args.need ?? []), ...(args.work ?? [])];
       const vectors = await vectorsOf(texts);
       const byText = vectors && new Map(texts.map((sentence, index) => [sentence, vectors[index]!]));
-      return withMemory((db) => similar(db, scope, args, byText));
+      return asOfNow(withMemory((db) => similar(db, scope, args, byText)));
     },
     async search(input) {
       const args = parse(SCHEMAS.search, input);
       const vectors = args.query === undefined ? undefined : await vectorsOf([args.query]);
-      return withMemory((db) => search(db, scope, args, vectors?.[0]));
+      return asOfNow(withMemory((db) => search(db, scope, args, vectors?.[0])));
     },
     history(input) {
       const args = parse(SCHEMAS.history, input);
       const answer = withMemory((db) => history(db, scope, args.path));
-      if (answer === undefined) throw new Refusal(UNKNOWN_PATH);
-      return answer;
+      if (answer === undefined) throw new Refusal(asOfNow(UNKNOWN_PATH));
+      return asOfNow(answer);
     },
     unfinished(input) {
       const args = parse(SCHEMAS.unfinished, input);
-      return withMemory((db) => unfinished(db, scope, args));
+      return asOfNow(withMemory((db) => unfinished(db, scope, args)));
     },
   };
 

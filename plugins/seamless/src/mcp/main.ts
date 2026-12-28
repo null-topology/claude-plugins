@@ -11,7 +11,7 @@ import { embed, fillVectors } from '../model/client.ts';
 import { downloadModel, modelReady } from '../model/files.ts';
 import { resolveScope, sessionDirectories } from '../scope.ts';
 import { readSettings, type Settings } from '../settings.ts';
-import { openStore } from '../store/store.ts';
+import { hasFullTextSearch } from '../store/store.ts';
 import { backgroundWork, keepWorking } from './background.ts';
 import { createServer } from './tools.ts';
 
@@ -22,20 +22,15 @@ else parentPort!.postMessage(sessionDirectories(resolveScope(workerData as Setti
 
 async function serve(): Promise<void> {
   const settings = readSettings(process.env, process.env['CLAUDE_PROJECT_DIR'] || process.cwd());
-  // With a data directory that cannot exist only that is told which holds for all of them: whether
-  // the memory is switched off, and whether this Node can keep it.
-  const { state } = openStore({ ...settings, dataDir: '/dev/null' });
-  const offered = state !== 'off' && state !== 'no-fts5';
-  const server = createServer({ settings, cli: fileURLToPath(new URL('cli.js', import.meta.url)), embed }, offered);
+  const offered = !settings.off && hasFullTextSearch();
+  const { round, caughtUp } = backgroundWork(settings, { walk: () => walk(settings), modelReady, downloadModel, fillVectors });
+  const server = createServer({ settings, cli: fileURLToPath(new URL('cli.js', import.meta.url)), embed, caughtUp }, offered);
 
   // Claude Code closes stdin when it ends the session. A worker for vectors ends with this process.
   process.stdin.on('end', () => process.exit(0));
   process.stdin.on('close', () => process.exit(0));
 
-  if (offered) {
-    const round = backgroundWork(settings, { walk: () => walk(settings), modelReady, downloadModel, fillVectors });
-    server.oninitialized = () => void keepWorking(round);
-  }
+  if (offered) server.oninitialized = () => void keepWorking(round);
   await server.connect(new StdioServerTransport());
 }
 

@@ -56,8 +56,8 @@ export class Home {
     }
   }
 
-  async call(name: string, args: unknown, env: Record<string, string> = {}, embed = embedNone): Promise<Answer> {
-    return createTools({ settings: this.settings(env), cli: CLI, embed }).call(name, args);
+  async call(name: string, args: unknown, env: Record<string, string> = {}, embed = embedNone, caughtUp = true): Promise<Answer> {
+    return createTools({ settings: this.settings(env), cli: CLI, embed, caughtUp: () => caughtUp }).call(name, args);
   }
 
   /** The lines of an answer that is no error, with `~` for the home. */

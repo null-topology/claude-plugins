@@ -11,7 +11,7 @@ export type { Unavailable } from './directory.ts';
 export type Opened = { readonly state: 'open'; readonly db: DatabaseSync } | { readonly state: Unavailable };
 
 /** Whether this Node has SQLite with full-text search. Touches no file. */
-function hasFullTextSearch(): boolean {
+export function hasFullTextSearch(): boolean {
   const sqlite = loadSqlite();
   if (!sqlite) return false;
   const db = new sqlite.DatabaseSync(':memory:');

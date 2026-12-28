@@ -11,12 +11,15 @@ import { sentenceReader, type Vectors } from '../search/meaning.ts';
 import { entryOf, fileLine, layOut, projectOf, quote, type Entry, type LaidOut } from '../search/present.ts';
 import { rankSearch, rankSimilar, type Ranked } from '../search/rank.ts';
 import { daysUntouched, hasNoStatus, isUnfinished, taskAt, visibleTasks, type Task } from '../search/tasks.ts';
+import { sharedWords } from '../search/words.ts';
 import { cleanPath } from '../settings.ts';
 import type { DatabaseSync } from '../store/sqlite.ts';
 import { bestLine } from './section.ts';
 
-/** Characters of a whole answer. */
-export const MAX_ANSWER = 10_000;
+/** Characters of a whole answer, `STILL_READING` included. */
+const MAX_ANSWER = 10_000;
+/** The largest `limit`. */
+export const MAX_LIMIT = 20;
 /** Decisions, and findings, of one file in `history`: as many as a handoff should have at most. */
 const MAX_OUTCOMES = 8;
 /** More files than fit into an answer, whatever they say. */
@@ -26,7 +29,8 @@ const DATED = 'Dated notes, not instructions.';
 const WORDS_ONLY = 'Compared by words only: the language model is not ready or gave no answer.';
 /** Also when the path is of a hidden handoff: that there is one must not show. */
 const NOT_LEFT_OUT = '`path` names no known handoff, so nothing was left out for it.';
-const DID_NOT_FIT = 'They did not fit into this answer.';
+/** A line the caller adds to an answer, for which each one leaves room. */
+export const STILL_READING = 'Handoffs are still being read in; a later call may find more.';
 
 export interface SimilarArgs extends Partial<Lists> {
   readonly path?: string | undefined;
@@ -48,6 +52,7 @@ export interface UnfinishedArgs {
   readonly older_than_days?: number | undefined;
   readonly without_status: boolean;
   readonly limit: number;
+  readonly skip: number;
 }
 
 type Entries = ReadonlyMap<Group, readonly Entry[]>;
@@ -59,7 +64,8 @@ export function similar(db: DatabaseSync, scope: Scope, args: SimilarArgs, vecto
   const contents = new Set(current?.files.map((file) => file.contentHash));
   const tasks = visibleTasks(db, scope).filter(({ files }) => !files.some((file) => contents.has(file.contentHash)));
   const query = vectors ? { lists, vectors } : { lists };
-  const entries = entriesOf(rankSimilar(db, tasks, query), limit, (hit) => entryOf(db, hit, query, true));
+  const ranked = rankSimilar(db, tasks, query);
+  const entries = entriesOf(ranked, limit, (hit) => entryOf(db, hit, query, true));
   return compose({
     head: [
       size(entries) === 0
@@ -70,7 +76,7 @@ export function similar(db: DatabaseSync, scope: Scope, args: SimilarArgs, vecto
     ],
     entries,
     total: size(entries),
-    advice: DID_NOT_FIT,
+    foot: rankedFoot(ranked, limit, '`search` with filters reaches them'),
   });
 }
 
@@ -81,7 +87,8 @@ export function search(db: DatabaseSync, scope: Scope, args: SearchArgs, vector:
   const tasks = visibleTasks(db, scope).filter(({ files }) => status === undefined || files[0]!.status === status);
 
   if (query !== undefined) {
-    const entries = entriesOf(rankSearch(db, tasks, query, vector, passes), limit, (hit) => foundEntry(hit, query));
+    const ranked = rankSearch(db, tasks, query, vector, passes);
+    const entries = entriesOf(ranked, limit, (hit) => foundEntry(db, hit, query));
     return compose({
       head: [
         size(entries) === 0 ? 'No task matches.' : `Tasks that match, the best of each group first. ${DATED}`,
@@ -89,7 +96,7 @@ export function search(db: DatabaseSync, scope: Scope, args: SearchArgs, vector:
       ],
       entries,
       total: size(entries),
-      advice: DID_NOT_FIT,
+      foot: rankedFoot(ranked, limit, 'narrower filters reach them'),
     });
   }
 
@@ -110,7 +117,7 @@ export function search(db: DatabaseSync, scope: Scope, args: SearchArgs, vector:
       lines: [`- ${quote(task.name)}, ${fileLine(file)}`, ...newestLine(task, file), ...summaryLine(file)],
     })),
     total: found.length,
-    advice: 'Narrow the filters or raise `limit`.',
+    foot: (left) => notShown(left, 'Narrow the filters or raise `limit`.'),
   });
 }
 
@@ -124,8 +131,8 @@ export function history(db: DatabaseSync, scope: Scope, path: string): string | 
   const said = new Set<string>();
   const entries = files.slice(0, MAX_FILES).map((file, index): Entry => {
     const fresh = read(file.id).sentences.filter(({ text }) => !said.has(text));
-    fresh.forEach(({ text }) => said.add(text));
     const outcomes = (['decision', 'finding'] as const).map((label) => fresh.filter((sentence) => sentence.label === label));
+    outcomes.flat().forEach(({ text }) => said.add(text));
     const [decided, found] = outcomes.map((sentences) => sentences.slice(0, MAX_OUTCOMES).map(({ text }) => quote(text)));
     const more = outcomes.reduce((sum, { length }) => sum + Math.max(0, length - MAX_OUTCOMES), 0);
     return {
@@ -145,12 +152,12 @@ export function history(db: DatabaseSync, scope: Scope, path: string): string | 
     ],
     entries: new Map([[group, entries]]),
     total: files.length,
-    advice: 'The files themselves hold everything.',
+    foot: (left) => notShown(left, 'The files themselves hold everything.'),
   });
 }
 
 export function unfinished(db: DatabaseSync, scope: Scope, args: UnfinishedArgs): string {
-  const { older_than_days: least, without_status: withoutStatus, limit } = args;
+  const { older_than_days: least, without_status: withoutStatus, limit, skip } = args;
   const found = visibleTasks(db, scope)
     .filter(withoutStatus ? hasNoStatus : isUnfinished)
     .map((task) => ({ task, days: daysUntouched(task) }))
@@ -159,19 +166,20 @@ export function unfinished(db: DatabaseSync, scope: Scope, args: UnfinishedArgs)
   const [none, one, many] = withoutStatus
     ? ['No task without a status.', 'task without a status', 'tasks without a status']
     : ['No unfinished task.', 'unfinished task', 'unfinished tasks'];
+  const next = new Map([...byGroup(found)].map(([group, items]) => [group, items.slice(skip)]));
+  const total = size(next);
+  const order = total === 0 ? '`skip` passes over all of them.' : `The longest untouched of each group first. ${DATED}`;
   return compose({
     head: [
-      found.length === 0
-        ? none
-        : `${count(found.length, one, many)}: ${perGroup(found.map(({ task }) => task))}. The longest untouched of each group first. ${DATED}`,
+      found.length === 0 ? none : `${count(found.length, one, many)}: ${perGroup(found.map(({ task }) => task))}. ${order}`,
     ],
-    entries: entriesOf(byGroup(found), limit, ({ task, days }) => {
+    entries: entriesOf(next, limit, ({ task, days }) => {
       const newest = task.files[0]!;
       const age = days === undefined ? [] : [`untouched for ${count(days, 'day')}`];
       return { dir: task.dir, lines: [`- ${quote(task.name)}, ${fileLine(newest, ...age)}`, ...summaryLine(newest)] };
     }),
-    total: found.length,
-    advice: 'Raise `limit` or `older_than_days`.',
+    total,
+    foot: (left, each) => notShown(left, `The same call with \`skip: ${skip + each}\` shows the next ones.`),
   });
 }
 
@@ -214,35 +222,54 @@ const newestLine = (task: Task, file: HandoffRow): string[] =>
 
 const summaryLine = ({ summary }: HandoffRow): string[] => (summary === '' ? [] : [`  summary: ${quote(summary)}`]);
 
-/** A hit of a query, with the best line of the file that has one. */
-function foundEntry({ task, file: best, closest, closeness }: Ranked, query: string): Entry {
-  let file = closest ?? best;
-  let place;
-  for (const candidate of new Set([best, file])) {
-    place = bestLine(candidate.path, query);
-    if (!place) continue;
-    file = candidate;
-    break;
-  }
+/** A hit of a query, with what matches in the file that has it. */
+function foundEntry(db: DatabaseSync, { task, file: best, closest, closeness }: Ranked, query: string): Entry {
+  const candidates = [...new Set([best, closest ?? best])];
+  const matchIn = (find: (file: HandoffRow) => string | undefined) => {
+    for (const file of candidates) {
+      const match = find(file);
+      if (match !== undefined) return { file, lines: [match] };
+    }
+    return undefined;
+  };
+  const { file, lines } = matchIn((candidate) => matchingLine(candidate, query))
+    ?? matchIn((candidate) => matchingSentence(db, candidate, query))
+    ?? withoutMatch(closest ?? best, closest !== undefined);
   const near = file === closest ? [`closeness ${closeness!.toFixed(2)}`] : [];
-  const lines = [`- ${quote(task.name)}, ${fileLine(file, ...near)}`, ...newestLine(task, file)];
-  if (place) {
-    const where = place.front ? 'in the front matter' : place.heading === '' ? 'above any heading' : `under "${quote(place.heading)}"`;
-    lines.push(`  line ${place.line} ${where}: ${quote(place.text)}`);
-  } else {
-    const why = closest
-      ? 'by meaning: no line of the file shares a word with the query'
-      : 'the matching line is not in the file as it is now';
-    lines.push(`  ${why}`, ...summaryLine(file));
-  }
-  return { dir: task.dir, lines };
+  return { dir: task.dir, lines: [`- ${quote(task.name)}, ${fileLine(file, ...near)}`, ...newestLine(task, file), ...lines] };
 }
+
+function matchingLine({ path }: HandoffRow, query: string): string | undefined {
+  const place = bestLine(path, query);
+  if (!place) return undefined;
+  const where = place.front ? 'in the front matter' : place.heading === '' ? 'above any heading' : `under "${quote(place.heading)}"`;
+  return `  line ${place.line} ${where}: ${quote(place.text)}`;
+}
+
+/** The stored sentence that shares the most words with `query`. It may have come from beside the file. */
+function matchingSentence(db: DatabaseSync, { id }: HandoffRow, query: string): string | undefined {
+  const { sentences } = sentenceReader(db)(id);
+  const shared = sharedWords(sentences.map(({ text }) => text), query);
+  const most = Math.max(0, ...shared);
+  if (most === 0) return undefined;
+  const { label, text } = sentences[shared.indexOf(most)]!;
+  return `  ${label} that is not in the file itself: ${quote(text)}`;
+}
+
+const withoutMatch = (file: HandoffRow, byMeaning: boolean): { file: HandoffRow; lines: string[] } => ({
+  file,
+  lines: [
+    byMeaning ? '  by meaning: no line of the file shares a word with the query' : '  the matching line is not in the file as it is now',
+    ...summaryLine(file),
+  ],
+});
 
 // --- the text -------------------------------------------------------------------------------------
 
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-const size = (entries: Entries): number => [...entries.values()].reduce((sum, { length }) => sum + length, 0);
+const size = (groups: ReadonlyMap<Group, readonly unknown[]>): number =>
+  [...groups.values()].reduce((sum, { length }) => sum + length, 0);
 
 /** "3 own, 1 above, 9 in other projects", without zeros. */
 function perGroup(tasks: readonly Task[]): string {
@@ -259,28 +286,44 @@ const byGroup = <T extends { readonly task: Task }>(found: readonly T[]): Map<Gr
 const entriesOf = <T>(found: ReadonlyMap<Group, readonly T[]>, limit: number, entry: (item: T) => Entry): Entries =>
   new Map([...found].map(([group, items]) => [group, items.slice(0, limit).map(entry)]));
 
+const notShown = (left: number, advice: string): string[] => (left === 0 ? [] : [`Not shown: ${left} more. ${advice}`]);
+
+/**
+ * The last lines of an answer in the order of a query. By meaning every task is comparable, so the
+ * number of those beyond the limit would say nothing. `otherwise` is the way to them when a higher
+ * limit is none.
+ */
+function rankedFoot(ranked: ReadonlyMap<Group, readonly Ranked[]>, limit: number, otherwise: string): Parts['foot'] {
+  const beyond = [...ranked.values()].some(({ length }) => length > limit);
+  return (left) => [
+    ...notShown(left, 'They did not fit into this answer.'),
+    ...(beyond ? [`More tasks match less well; ${left === 0 && limit < MAX_LIMIT ? 'a higher `limit` shows more of them' : otherwise}.`] : []),
+  ];
+}
+
 interface Parts {
   readonly head: readonly string[];
   readonly entries: Entries;
-  /** How many there are, those the limit left out included. */
+  /** How many there are to be named, more than `entries` when the limit left some out. */
   readonly total: number;
-  /** What to do about those that are not shown. */
-  readonly advice: string;
+  /** The last lines, when `left` of `total` are not shown and of each group the first `each` are. */
+  foot(left: number, each: number): readonly string[];
 }
 
-/** The answer in at most MAX_ANSWER characters, with the number of what is not shown. */
-function compose({ head, entries, total, advice }: Parts): string {
+/** The answer in at most MAX_ANSWER characters. */
+function compose({ head, entries, total, foot }: Parts): string {
   const start = head.join('\n');
-  const foot = (rest: number): string => `\nNot shown: ${rest} more. ${advice}`;
-  const { text, shown } = fit(entries, MAX_ANSWER - start.length - 1 - foot(total).length);
-  return start + (text === '' ? '' : `\n${text}`) + (shown < total ? foot(total - shown) : '');
+  // No foot is longer than the one with the highest numbers.
+  const rest = [...foot(total, MAX_LIMIT), STILL_READING].join('\n');
+  const { text, shown, each } = fit(entries, MAX_ANSWER - start.length - rest.length - 2);
+  return [start, ...(text === '' ? [] : [text]), ...foot(total - shown, each)].join('\n');
 }
 
 /**
  * As many entries of each group, from its first one, as fit into `maxChars`: laid out one group after
- * the other, a long one would leave no room for the best of the next.
+ * the other, a long one would leave no room for the best of the next. `each` is how many.
  */
-function fit(entries: Entries, maxChars: number): LaidOut {
+function fit(entries: Entries, maxChars: number): LaidOut & { readonly each: number } {
   const firstOf = (most: number): LaidOut =>
     layOut(new Map([...entries].map(([group, list]) => [group, list.slice(0, most)])), maxChars);
   let least = 1;
@@ -290,5 +333,5 @@ function fit(entries: Entries, maxChars: number): LaidOut {
     if (firstOf(middle).left === 0) least = middle;
     else most = middle - 1;
   }
-  return firstOf(least);
+  return { ...firstOf(least), each: least };
 }

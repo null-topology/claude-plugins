@@ -3,13 +3,14 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATABASE_FILE } from '../../src/store/schema.ts';
 import { hollowModel, isAlive, workerLog } from '../model/helpers.ts';
 import { all, openDatabase, put } from '../store/support.ts';
+import { STILL_READING } from '../../src/mcp/answers.ts';
 import { INSTRUCTIONS, TOOL_LIST } from '../../src/mcp/tools.ts';
-import { buildServer, connect, networkAttempts, processesWith, serverEnvironment, until } from './built.ts';
+import { buildServer, connect, networkAttempts, processesWith, serverEnvironment, until, type Session } from './built.ts';
 import { HANDOFFS, Home, names } from './support.ts';
 
 const APP = 'work/app';
@@ -30,6 +31,14 @@ function rows(home: Home, sql: string): Record<string, unknown>[] {
     return all(db, sql);
   } finally {
     db.close();
+  }
+}
+
+/** Waits until the server has taken in what was there when it started. */
+async function untilCaughtUp({ ask }: Session): Promise<void> {
+  for (const end = Date.now() + 10_000; (await ask('unfinished')).includes(STILL_READING); ) {
+    assert.ok(Date.now() < end, 'the server catches up');
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
 
@@ -69,17 +78,50 @@ describe('the server', () => {
     const { command, args, env } = mcpServers['seamless']!;
     assert.deepEqual([command, args], ['node', ['${CLAUDE_PLUGIN_ROOT}/dist/server.js']]);
     const variables = readFileSync(new URL('../../src/settings.ts', import.meta.url), 'utf8').matchAll(/env\['(\w+)'\]/g);
-    const names = new Set(['CLAUDE_PROJECT_DIR', ...[...variables].map(([, name]) => name!)]);
+    const names = new Set([...variables].map(([, name]) => name!));
+    // Claude Code sets CLAUDE_PROJECT_DIR for the server, but does not know it when it fills in these.
     assert.deepEqual(Object.keys(env).sort(), [...names].sort());
     for (const [name, value] of Object.entries(env)) assert.equal(value, `\${${name}:-}`);
 
     const home = new Home();
     home.write(APP, 'a.md', { task: 'a', status: 'active' });
     home.store([APP]);
-    const empty = Object.fromEntries([...names].map((name) => [name, '']));
+    const empty = Object.fromEntries(['CLAUDE_PROJECT_DIR', ...names].map((name) => [name, '']));
     const session = await connect(dist, home, { ...serverEnvironment(home), ...empty, HOME: home.path, SEAMLESS_DATA_DIR: join(home.path, 'data') });
     // Without CLAUDE_PROJECT_DIR it is the current directory, here the home.
     assert.match(await session.ask('unfinished'), /^1 unfinished task: 1 own\./);
+    await session.close();
+  });
+
+  test('starts in CLAUDE_PROJECT_DIR, takes in what a walk finds there, and says until then that it is at it', async () => {
+    const home = new Home();
+    home.write('work', 'a.md', { task: 'a', status: 'active' });
+    home.store(['work']);
+    home.write(`${APP}/deep/down`, 'b.md', { task: 'b', status: 'active' });
+    const writer = openDatabase(home.settings());
+    writer.exec('BEGIN IMMEDIATE');
+    const waiting = await connect(dist, home, serverEnvironment(home));
+    for (const [tool, args] of CALLS) assert.ok((await waiting.ask(tool, args)).endsWith(`\n${STILL_READING}`), tool);
+    await waiting.close();
+    writer.exec('COMMIT');
+    writer.close();
+
+    const session = await connect(dist, home, serverEnvironment(home));
+    await untilCaughtUp(session);
+    assert.match(await session.ask('unfinished'), /^2 unfinished tasks: 1 own, 1 above\./);
+    for (const [tool, args] of CALLS) assert.ok(!(await session.ask(tool, args)).includes(STILL_READING), tool);
+    await session.close();
+  });
+
+  test('compares a question by meaning when there is a model', async () => {
+    const home = new Home();
+    home.write(APP, 'a.md', { task: 'a', need: ['Refund once.'] });
+    hollowModel(home.settings());
+    const session = await connect(dist, home, serverEnvironment(home));
+    await until(() => existsSync(join(home.path, 'data', DATABASE_FILE)) && rows(home, 'SELECT 1 FROM vector').length === 1, 'the vector is there');
+    for (const [tool, args] of [['similar', { need: ['Refund once.'] }], ['search', { query: 'Refund once.' }]] as const) {
+      assert.match(await session.ask(tool, args), /^- a, no date, no status, closeness 1\.00: /m, tool);
+    }
     await session.close();
   });
 
@@ -187,22 +229,42 @@ describe('the background work of the server', () => {
     const { texts } = workerLog(join(home.path, 'data/model'));
     assert.equal(new Set(texts).size, 120);
     assert.equal(texts.length, 120);
+    // A model somebody put there needs no download.
+    assert.equal(networkAttempts(home), '');
+  });
+
+  test('starts no worker with a model of the right size and other content', async () => {
+    const home = new Home();
+    many(home, 1);
+    const model = hollowModel(home.settings());
+    const file = openSync(join(model, 'tokenizer.json'), 'r+');
+    writeSync(file, 'x');
+    closeSync(file);
+    const session = await connect(dist, home, serverEnvironment(home));
+    await until(() => existsSync(join(home.path, 'data', DATABASE_FILE)) && rows(home, "SELECT 1 FROM meta WHERE key = 'model_attempt'").length === 1, 'the download has failed');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await session.close();
+    assert.equal(networkAttempts(home), 'fetch\n');
+    assert.deepEqual(workerLog(model).pids, []);
   });
 
   test('leaves nothing behind, however the server ends', async () => {
     const ends = {
       stdin: (child: ReturnType<typeof start>) => child.stdin.end(),
+      'stdin while a worker gives no answer': (child: ReturnType<typeof start>) => child.stdin.end(),
       SIGTERM: (child: ReturnType<typeof start>) => child.kill('SIGTERM'),
       SIGKILL: (child: ReturnType<typeof start>) => child.kill('SIGKILL'),
     };
     const start = (home: Home) => spawn(process.execPath, [join(dist, 'server.js')], { env: serverEnvironment(home), cwd: home.path, stdio: ['pipe', 'pipe', 'ignore'] });
     await Promise.all(Object.entries(ends).map(async ([name, end]) => {
       const home = new Home();
-      many(home, 40, 'slow');
+      const hangs = name.includes('no answer');
+      many(home, 40, hangs ? 'hang' : 'slow');
       mkdirSync(join(home.path, 'data'), { recursive: true });
       const model = hollowModel(home.settings());
       const server = start(home);
-      const gone = new Promise((resolve) => server.on('exit', resolve));
+      let gone = false;
+      server.on('exit', () => (gone = true));
       const send = (message: object) => server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
       send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
       await new Promise((resolve) => server.stdout.once('data', resolve));
@@ -212,11 +274,16 @@ describe('the background work of the server', () => {
       send({ method: 'notifications/initialized' });
       await until(() => workerLog(model).texts.length > 0, 'a worker is at it');
       end(server);
-      await gone;
+      try {
+        await until(() => gone, `${name}: the server is gone`);
+      } finally {
+        server.kill('SIGKILL');
+      }
       const { pids } = workerLog(model);
       await until(() => pids.every((pid) => !isAlive(pid)), `${name}: the worker is gone`, 5000);
       assert.equal(processesWith(home.path).length, 0, name);
       for (const { until } of rows(home, 'SELECT until FROM lease')) assert.ok((until as number) <= Date.now() + 60_000, name);
+      if (hangs) return;
       // The next server goes on once the lease is over.
       const db = openDatabase(home.settings());
       db.exec('UPDATE lease SET until = 0');
@@ -290,8 +357,13 @@ test('no tool shows a handoff outside the groups of the session, or that there i
     store.close();
     const askClean = answersOf(clean);
     const relative = (text: string, from: Home): string => text.replaceAll(from.path, '~');
+    // Those that show less than there is: what they say about the rest counts the visible only.
+    const pages: [string, object][] = [
+      ['similar', { need: ['refund'], limit: 1 }], ['search', { query: 'refund', limit: 1 }], ['search', { status: 'active', limit: 1 }],
+      ...[0, 1, 2, 9].map((skip): [string, object] => ['unfinished', { limit: 1, skip }]),
+    ];
     const calls: [string, (from: Home) => object][] = [
-      ...lists.map(([tool, args]): [string, () => object] => [tool, () => args]),
+      ...[...lists, ...pages].map(([tool, args]): [string, () => object] => [tool, () => args]),
       ...Object.keys(layout).flatMap((name): [string, (from: Home) => object][] => [
         ['history', (from) => ({ path: paths[name]!.replace(home.path, from.path) })],
         ['similar', (from) => ({ need: ['refund'], limit: 20, path: paths[name]!.replace(home.path, from.path) })],

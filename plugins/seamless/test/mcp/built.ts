@@ -9,12 +9,21 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { build } from 'esbuild';
 import { environment } from '../hook/plugin.ts';
+import { sha256 } from '../model/helpers.ts';
 import { put, temporary } from '../store/support.ts';
 import type { Home } from './support.ts';
 
 const SOURCE = fileURLToPath(new URL('../..', import.meta.url));
 
-/** Builds server.js and cli.js, with the fake worker of the model's tests, and returns their directory. */
+/** The source of src/model/files.ts with the hashes of files that hold only zeros, as `hollowModel` makes them. */
+const pinHollowModel = (source: string): string =>
+  source.replace(/bytes: ([\d_]+),\s+sha256: '\w+'/g, (_, bytes: string) =>
+    `bytes: ${bytes}, sha256: '${sha256(Buffer.alloc(Number(bytes.replaceAll('_', ''))))}'`);
+
+/**
+ * Builds server.js and cli.js, with the fake worker of the model's tests, and returns their
+ * directory. They take a hollow model for the right one.
+ */
 export async function buildServer(): Promise<string> {
   const dist = join(temporary(), 'dist');
   await build({
@@ -28,6 +37,15 @@ export async function buildServer(): Promise<string> {
     entryPoints: [
       { in: 'src/mcp/main.ts', out: 'server' },
       { in: 'src/cli/main.ts', out: 'cli' },
+    ],
+    plugins: [
+      {
+        name: 'hollow model',
+        setup: (setup) => setup.onLoad({ filter: /\/model\/files\.ts$/ }, ({ path }) => ({
+          contents: pinHollowModel(readFileSync(path, 'utf8')),
+          loader: 'ts',
+        })),
+      },
     ],
   });
   writeFileSync(join(dist, 'package.json'), '{"type":"module"}');

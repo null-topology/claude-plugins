@@ -36,12 +36,19 @@ export interface Work {
   readonly fillVectors: typeof fillVectors;
 }
 
-/** Returns a function that does one round, of which the first has the most to do. It never throws. */
-export function backgroundWork(settings: Settings, work: Work): () => Promise<void> {
+export interface Background {
+  /** Does one round, of which the first has the most to do. Never throws. */
+  round(): Promise<void>;
+  /** Whether all handoffs have been taken in that were there at the start. */
+  caughtUp(): boolean;
+}
+
+export function backgroundWork(settings: Settings, work: Work): Background {
   const scope = resolveScope(settings);
+  /** The directories still to be taken in; undefined before the walk. */
   let left: string[] | undefined;
-  let modelChecked = false;
-  return async () => {
+  let modelIsWhole = false;
+  const round = async (): Promise<void> => {
     try {
       // Before anything else in the directory is looked at: it may be another system's.
       const opened = openStore(settings);
@@ -56,16 +63,14 @@ export function backgroundWork(settings: Settings, work: Work): () => Promise<vo
 
       left ??= [...new Set([scope.location, ...known, ...(await work.walk())])];
       await takeIn(settings, left);
-      // The first look is at the content, so that a damaged model is replaced, too.
-      if (!modelChecked || !work.modelReady(settings)) {
-        await work.downloadModel(settings);
-        modelChecked = true;
-      }
-      while (((await work.fillVectors(settings, FILL_MS)) ?? 0) > 0);
+      // `modelReady` goes by the sizes alone, and a worker ends at once when the content is wrong.
+      if (!modelIsWhole || !work.modelReady(settings)) modelIsWhole = (await work.downloadModel(settings)) === 'ready';
+      if (modelIsWhole) while (((await work.fillVectors(settings, FILL_MS)) ?? 0) > 0);
     } catch (error) {
       recordFailure(settings, error);
     }
   };
+  return { round, caughtUp: () => left?.length === 0 };
 }
 
 /** Rounds until the process ends, which they do not keep alive. */

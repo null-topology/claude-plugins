@@ -44,7 +44,7 @@ describe('a round of the background work', () => {
     for (const file of ['a.md', 'b.md']) home.write('p', file, {});
     home.write('q', 'c.md', {});
     const { log, work } = recorder(['p', 'q', 'missing'].map((project) => join(home.path, project, HANDOFFS)));
-    const round = backgroundWork(home.settings(), work);
+    const { round } = backgroundWork(home.settings(), work);
     await round();
     assert.deepEqual(stored(home.settings()), ['a.md', 'b.md', 'c.md']);
     assert.deepEqual(log, ['walk', 'model', 'fill']);
@@ -58,25 +58,29 @@ describe('a round of the background work', () => {
     home.write('work/app', 'here.md', {});
     home.store(['work/app/deep', 'other']);
     for (const path of paths) rmSync(path);
-    await backgroundWork(home.settings(), recorder([]).work)();
+    await backgroundWork(home.settings(), recorder([]).work).round();
     assert.deepEqual(stored(home.settings()), ['here.md', 'r.md']);
   });
 
-  test('asks for the model again while it is not ready', async () => {
-    let ready = false;
-    const { log, work } = recorder([], { modelReady: () => ready, downloadModel: async () => 'later' });
-    const round = backgroundWork(new Home().settings(), work);
+  test('asks for the model until its content was found right, and again when it is gone, and fills nothing before', async () => {
+    let sizesAreRight = true;
+    const answers = ['failed', 'later', 'ready', 'later', 'ready'] as const;
+    let asked = 0;
+    const { log, work } = recorder([], { modelReady: () => sizesAreRight, downloadModel: async () => answers[asked++]! });
+    const { round } = backgroundWork(new Home().settings(), work);
+    for (let i = 0; i < 4; i++) await round();
+    assert.deepEqual(log.splice(0), ['walk', 'model', 'model', 'model', 'fill', 'fill']);
+    sizesAreRight = false;
     await round();
+    sizesAreRight = true;
     await round();
-    ready = true;
-    await round();
-    assert.deepEqual(log, ['walk', 'model', 'fill', 'model', 'fill', 'fill']);
+    assert.deepEqual(log, ['model', 'model', 'fill']);
   });
 
   test('fills again only while that gets on', async () => {
     const answers = [5, 2, 0, undefined, 3, undefined];
     const { log, work } = recorder([], { fillVectors: async () => answers.shift() });
-    const round = backgroundWork(new Home().settings(), work);
+    const { round } = backgroundWork(new Home().settings(), work);
     await round();
     assert.equal(log.filter((entry) => entry === 'fill').length, 3);
     await round();
@@ -92,9 +96,10 @@ describe('a round of the background work', () => {
     const mark = join(settings.dataDir!, 'rebuilding');
     writeFileSync(mark, '');
     const { log, work } = recorder([join(home.path, 'p', HANDOFFS)]);
-    const round = backgroundWork(settings, work);
+    const { round, caughtUp } = backgroundWork(settings, work);
     await round();
     assert.deepEqual(log, []);
+    assert.equal(caughtUp(), false);
     rmSync(mark);
     await round();
     assert.deepEqual(log, ['walk', 'model', 'fill']);
@@ -107,7 +112,7 @@ describe('a round of the background work', () => {
     const settings = home.settings();
     const other = openDatabase(settings);
     const { log, work } = recorder([join(home.path, 'p', HANDOFFS)]);
-    const round = backgroundWork(settings, work);
+    const { round, caughtUp } = backgroundWork(settings, work);
     other.exec('BEGIN IMMEDIATE');
     let longest = 0;
     let last = performance.now();
@@ -121,9 +126,33 @@ describe('a round of the background work', () => {
     other.exec('COMMIT');
     other.close();
     assert.deepEqual(stored(settings), []);
+    assert.equal(caughtUp(), false);
     await round();
     assert.deepEqual(stored(settings), ['a.md']);
+    assert.equal(caughtUp(), true);
     assert.equal(log.filter((entry) => entry === 'walk').length, 1);
+  });
+
+  test('has caught up once the files are taken in, whatever comes after, and stays so', async () => {
+    const home = new Home();
+    home.write('p', 'a.md', {});
+    const seen: boolean[] = [];
+    const { work } = recorder([join(home.path, 'p', HANDOFFS)], {
+      walk: async () => {
+        seen.push(caughtUp());
+        return [join(home.path, 'p', HANDOFFS)];
+      },
+      downloadModel: async () => {
+        seen.push(caughtUp());
+        throw new Error('no download');
+      },
+    });
+    const { round, caughtUp } = backgroundWork(home.settings(), work);
+    assert.equal(caughtUp(), false);
+    await round();
+    home.write('p', 'b.md', {});
+    await round();
+    assert.deepEqual([...seen, caughtUp()], [false, true, true, true]);
   });
 
   test('an error is noted and ends the round only', async () => {
@@ -136,9 +165,10 @@ describe('a round of the background work', () => {
         return [join(home.path, 'p', HANDOFFS)];
       },
     });
-    const round = backgroundWork(home.settings(), work);
+    const { round, caughtUp } = backgroundWork(home.settings(), work);
     await round();
     assert.deepEqual(log, ['walk']);
+    assert.equal(caughtUp(), false);
     fails = false;
     await round();
     assert.deepEqual(stored(home.settings()), ['a.md']);
@@ -155,7 +185,7 @@ describe('a round of the background work', () => {
       longest = Math.max(longest, performance.now() - last);
       last = performance.now();
     }, 1);
-    await backgroundWork(settings, work)();
+    await backgroundWork(settings, work).round();
     clearInterval(beat);
     assert.equal(stored(settings).length, 300);
     assert.ok(longest < 500, `the event loop stood still for ${Math.round(longest)} ms`);
