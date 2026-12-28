@@ -11,6 +11,8 @@ export function explain(state: Unavailable, settings: Settings, cli: string): st
       return 'SEAMLESS_MEMORY=off switches it off';
     case 'no-directory':
       return 'neither HOME nor SEAMLESS_DATA_DIR says where to keep it';
+    case 'not-writable':
+      return `${settings.dataDir} cannot be made or written; give this user the right to, or set SEAMLESS_DATA_DIR to another directory`;
     case 'no-fts5':
       return `it needs Node 22.16 or later with full-text search in its SQLite, and this is Node ${process.version}`;
     case 'other-system':

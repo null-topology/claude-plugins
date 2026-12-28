@@ -229,15 +229,35 @@ describe('when something is missing or broken', () => {
     assert.equal(session.stored().length, 2);
   });
 
-  test('a directory that cannot be written: silence', { skip: process.getuid?.() === 0 && 'root may write anywhere' }, async () => {
+  test('a directory that cannot be written: one line at session start that names it', { skip: process.getuid?.() === 0 && 'root may write anywhere' }, async () => {
     const session = new Session();
     silent(await session.write(join(session.dir, 'a.md')));
     chmodSync(session.dataDir, 0o500);
     silent(await session.write(join(session.dir, 'b.md')));
-    silent(await session.start());
+    const said = line(await session.start());
+    assert.ok(said.includes(`${session.dataDir} cannot be made or written`), said);
+    assert.doesNotMatch(said, /seamless\.log/);
     chmodSync(session.dataDir, 0o700);
     silent(await session.start());
     assert.equal(session.stored().length, 2);
+  });
+
+  test('a directory that cannot be made: the same line', async () => {
+    const session = new Session();
+    const dataDir = join(put(join(session.home, 'file'), ''), 'data');
+    session.env['SEAMLESS_DATA_DIR'] = dataDir;
+    assert.ok(line(await session.start()).includes(`${dataDir} cannot be made or written`));
+    silent(await session.write(join(session.dir, 'a.md')));
+  });
+
+  test('a rebuild at work, or one that was interrupted: one line that names it', async () => {
+    const session = new Session();
+    silent(await session.write(join(session.dir, 'a.md')));
+    writeFileSync(join(session.dataDir, 'rebuilding'), '');
+    assert.match(line(await session.start()), /it is being rebuilt; if no rebuild is running, .* run node "[^"]+" rebuild\. Handoffs work without it\.$/);
+    silent(await session.write(join(session.dir, 'b.md')));
+    rmSync(join(session.dataDir, 'rebuilding'));
+    assert.equal(session.stored().length, 1);
   });
 
   test('a damaged database: one line that names rebuild, which repairs it', async () => {
@@ -266,11 +286,30 @@ describe('when something is missing or broken', () => {
     assert.equal(session.stored().length, 1);
   });
 
+  test('vectors get what is left of five seconds, after a shell command too', async () => {
+    const session = new Session();
+    session.root = await installPlugin(`
+      import { appendFileSync } from 'node:fs';
+      export const embed = async () => undefined;
+      export const fillVectors = async (settings, ms) => appendFileSync(process.env.HOME + '/asked', ms + '\\n');`);
+    const asked = (): number[] =>
+      existsSync(join(session.home, 'asked')) ? readFileSync(join(session.home, 'asked'), 'utf8').trim().split('\n').map(Number) : [];
+    put(join(session.dir, 'a.md'), HANDOFF);
+    silent(await session.shell('touch .seamless/handoffs/a.md'));
+    assert.equal(asked().length, 1);
+    silent(await session.shell('ls .seamless/handoffs'));
+    assert.equal(asked().length, 1, 'nothing changed');
+    silent(await session.write(join(session.dir, 'b.md')));
+    assert.equal(asked().length, 2);
+    assert.ok(asked().every((ms) => ms < 5000), `${asked()}`);
+  });
+
   test('an unreadable front matter: stored with its name, the date of the name and its body', async () => {
     const session = new Session();
     silent(await session.write(join(session.dir, '2026-03-04-a.md'), '---\n{{{ : [\n\nstatus\nThe body speaks of ledgers.\n'));
     const db = openDatabase(settingsIn(session.home));
     assert.deepEqual(all(db, 'SELECT file, date, status, title FROM handoff'), [{ file: '2026-03-04-a.md', date: '2026-03-04', status: '', title: '' }]);
+    assert.equal(all(db, "SELECT rowid FROM page WHERE page MATCH 'ledgers'").length, 1);
     db.close();
   });
 });

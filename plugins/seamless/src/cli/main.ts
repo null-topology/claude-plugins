@@ -1,19 +1,19 @@
 /** Entry of `dist/cli.js`: import, rebuild, forget, model, status. */
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MODEL_ID } from '../contract.ts';
 import { downloadModel, modelReady } from '../model/files.ts';
 import { resolveScope, sessionDirectories } from '../scope.ts';
 import { cleanPath, readSettings, type Settings } from '../settings.ts';
-import { recordFailure, type Unavailable } from '../store/directory.ts';
+import { obstacle, recordFailure, type Unavailable } from '../store/directory.ts';
 import { explain } from '../store/explain.ts';
 import { rebuild } from '../store/rebuild.ts';
 import { DATABASE_FILE } from '../store/schema.ts';
 import type { DatabaseSync } from '../store/sqlite.ts';
 import { openStore } from '../store/store.ts';
-import { catchUp, forget, knownDirectories } from '../store/sync.ts';
+import { catchUp, compact, forget, knownDirectories } from '../store/sync.ts';
 
 const USAGE = `Usage: node cli.js <command>
 
@@ -64,19 +64,36 @@ function isHandoffDirectory(dir: string): boolean {
   }
 }
 
+/** Whether the files of `dir` can be listed and reached; says so when they cannot. */
+function isReadable(dir: string): boolean {
+  let problem = 'No such directory';
+  try {
+    if (statSync(dir).isDirectory()) {
+      accessSync(dir, constants.R_OK | constants.X_OK);
+      return true;
+    }
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) problem = 'This directory cannot be read';
+  }
+  process.stderr.write(`${problem}: ${dir}\n`);
+  return false;
+}
+
 function importDirectories(named: readonly string[]): void {
   const dirs = new Set<string>();
-  let missing = 0;
+  const left = new Set<string>();
   for (const dir of named.map(absolute)) {
-    if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
-      process.stderr.write(`No such directory: ${dir}\n`);
-      missing++;
+    if (!isReadable(dir)) {
+      left.add(dir);
       continue;
     }
     const scope = resolveScope({ ...settings, start: dir, handoffDir: undefined, agentDir: undefined, limited: true });
     const found = isHandoffDirectory(dir) ? [dir] : sessionDirectories(scope, Infinity).dirs;
     if (found.length === 0) say(`No handoff directory in ${dir}`);
-    for (const each of found) dirs.add(each);
+    for (const each of found) {
+      if (dirs.has(each) || left.has(each)) continue;
+      (each === dir || isReadable(each) ? dirs : left).add(each);
+    }
   }
 
   let stored = 0;
@@ -88,7 +105,7 @@ function importDirectories(named: readonly string[]): void {
     if (idle === 5) throw unavailable('busy', settings);
   }
   if (dirs.size > 0) say(`${count(stored, 'new or changed handoff')} stored from ${count(dirs.size, 'directory', 'directories')}.`);
-  if (missing > 0) throw new Failure('Not every directory was imported.');
+  if (left.size > 0) throw new Failure('Not every directory was imported.');
 }
 
 async function rebuildStore(): Promise<void> {
@@ -105,9 +122,19 @@ async function rebuildStore(): Promise<void> {
 function forgetDirectory(named: string): void {
   const dir = absolute(named);
   // Also with the memory switched off: that is when somebody wants to be rid of what it holds.
-  const removed = withStore({ ...settings, off: false }, (db) => forget(db, dir));
+  const used = { ...settings, off: false };
+  const removed = withStore(used, (db) => forget(db, dir));
   if (!removed) throw unavailable('busy', settings);
   say(`${count(removed.handoffs, 'handoff')} from ${count(removed.dirs, 'directory', 'directories')} forgotten. The files are untouched; a session that starts there stores them again.`);
+  // Also when nothing was left to remove: an earlier call may not have come this far.
+  let compacted = false;
+  try {
+    compacted = withStore(used, compact);
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
+    process.stderr.write(`${error.message}\n`);
+  }
+  if (!compacted) throw new Failure('The database could not be compacted: what was forgotten is no longer found, but its text may still be in the file. Run the same command again.');
 }
 
 async function getModel(): Promise<void> {
@@ -122,7 +149,12 @@ function showStatus(): void {
   const used = { ...settings, off: false };
   if (settings.off) say('SEAMLESS_MEMORY=off: sessions here do not use the memory.');
   say(`Data directory: ${settings.dataDir ?? 'none'}`);
-  if (settings.dataDir !== undefined && !existsSync(settings.dataDir)) return say('Nothing is stored yet.');
+  if (settings.dataDir !== undefined && !existsSync(join(settings.dataDir, DATABASE_FILE))) {
+    // Opening the database would make it.
+    const state = obstacle(settings.dataDir);
+    if (state) throw unavailable(state, used);
+    return say('Nothing is stored yet.');
+  }
   withStore(used, (db) => {
     const number = (sql: string, ...values: string[]): number => (db.prepare(sql).get(...values) as { n: number }).n;
     const megabytes = statSync(join(settings.dataDir!, DATABASE_FILE)).size / 1e6;

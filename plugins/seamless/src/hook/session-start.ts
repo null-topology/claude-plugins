@@ -11,7 +11,7 @@ import type { HookEvent, HookOutput } from './output.ts';
 
 /** The one line for a memory that stays out of work until somebody acts. The rest passes. */
 function cannotWork(state: Unavailable, settings: Settings): HookOutput {
-  if (!['no-fts5', 'other-system', 'rebuilding', 'damaged'].includes(state)) return {};
+  if (!['not-writable', 'no-fts5', 'other-system', 'rebuilding', 'damaged'].includes(state)) return {};
   const cli = fileURLToPath(new URL('cli.js', import.meta.url));
   const line = `seamless: the handoff memory is not working: ${explain(state, settings, cli)}. Handoffs work without it.`;
   return { context: line, message: line };

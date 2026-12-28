@@ -4,10 +4,10 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Settings } from '../settings.ts';
-import { DAMAGED, readIfThere, REBUILDING, recordFailure, type Unavailable } from './directory.ts';
+import { DAMAGED, isDamage, readIfThere, REBUILDING, recordFailure, type Unavailable } from './directory.ts';
 import { DATABASE_FILE } from './schema.ts';
 import { loadSqlite } from './sqlite.ts';
-import { openAt, write } from './store.ts';
+import { isEmpty, openAt, write } from './store.ts';
 import { catchUp, knownDirectories } from './sync.ts';
 
 export type Rebuilt =
@@ -30,25 +30,31 @@ function isRunning(pid: number): boolean {
   }
 }
 
-/** The handoff directories the old file knows, undefined when it cannot say. */
+/**
+ * The handoff directories the old file knows, undefined when it is damaged. Any other error is
+ * thrown, a lock included: such a file may be whole, and must not be replaced.
+ */
 function oldDirectories(file: string): string[] | undefined {
   if (!existsSync(file)) return [];
-  let db;
+  const db = new (loadSqlite()!.DatabaseSync)(file);
   try {
-    db = new (loadSqlite()!.DatabaseSync)(file);
-    return knownDirectories(db);
-  } catch {
-    return undefined;
+    // EXCLUSIVE, so that anybody still at work keeps the file, a mere reader included.
+    db.exec('PRAGMA busy_timeout=1000; BEGIN EXCLUSIVE');
+    return isEmpty(db) ? [] : knownDirectories(db);
+  } catch (error) {
+    if (isDamage(error)) return undefined;
+    throw error;
   } finally {
-    db?.close();
+    db.close();
   }
 }
 
 /**
  * Leaves a mark that keeps every process from opening the database, waits `waitMs`, which has to be
  * longer than any process keeps it open (taking the file away from one gives it I/O errors), builds
- * a new file from the directories the old one knows and puts it in place. After a rebuild that was
- * killed the mark stays, and the next rebuild takes it over. Never throws.
+ * a new file from the directories the old one knows and puts it in place. When the old one is still
+ * locked after that, nothing changes. After a rebuild that was killed the mark stays, and the next
+ * rebuild takes it over. Never throws.
  */
 export async function rebuild(settings: Settings, waitMs: number): Promise<Rebuilt> {
   const { dataDir } = settings;
@@ -79,8 +85,12 @@ export async function rebuild(settings: Settings, waitMs: number): Promise<Rebui
         return { state: 'rebuilding' };
       }
       dirs = oldDirectories(file);
-      // Missing directories too: a later catch-up fills them when their disk is back.
-      write(db, () => dirs?.forEach((dir) => db.prepare('INSERT INTO dir (path) VALUES (?)').run(dir)));
+      write(db, () => {
+        // Whoever rebuilds knows the memory: no session has to introduce it.
+        db.exec("INSERT INTO meta VALUES ('announced', '1')");
+        // Missing directories too: a later catch-up fills them when their disk is back.
+        dirs?.forEach((dir) => db.prepare('INSERT INTO dir (path) VALUES (?)').run(dir));
+      });
       stored = catchUp(db, dirs ?? [], Infinity).stored;
     } finally {
       db.close();

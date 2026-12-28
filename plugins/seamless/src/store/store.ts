@@ -2,15 +2,13 @@
 
 import { join } from 'node:path';
 import type { Settings } from '../settings.ts';
-import { claimDirectory, DAMAGED, isBusy, marked, REBUILDING, recordFailure, type Unavailable } from './directory.ts';
+import { isBusy, markedState, prepareDirectory, recordFailure, type Unavailable } from './directory.ts';
 import { DATABASE_FILE, SCHEMA } from './schema.ts';
 import { loadSqlite, type DatabaseSync } from './sqlite.ts';
 
 export type { Unavailable } from './directory.ts';
 
-export type Opened =
-  | { readonly state: 'open'; readonly db: DatabaseSync; /** This call made the tables. */ readonly created: boolean }
-  | { readonly state: Unavailable };
+export type Opened = { readonly state: 'open'; readonly db: DatabaseSync } | { readonly state: Unavailable };
 
 /** Whether this Node has SQLite with full-text search. Touches no file. */
 function hasFullTextSearch(): boolean {
@@ -40,14 +38,12 @@ export function openAt(
   let db: DatabaseSync | undefined;
   try {
     if (!hasFullTextSearch()) return { state: 'no-fts5' };
-    if (!claimDirectory(dataDir)) return { state: 'other-system' };
-    const refused = refusal(dataDir);
+    const refused = prepareDirectory(dataDir) ?? refusal(dataDir);
     if (refused) return { state: refused };
 
     db = new (loadSqlite()!.DatabaseSync)(join(dataDir, file));
     db.exec('PRAGMA busy_timeout=1000; PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON');
-    const made = isEmpty(db) ? createTables(db) : false;
-    if (made !== undefined) return { state: 'open', db, created: made };
+    if (!isEmpty(db) || createTables(db)) return { state: 'open', db };
     db.close();
     return { state: 'busy' };
   } catch (error) {
@@ -58,13 +54,13 @@ export function openAt(
   }
 }
 
-const isEmpty = (db: DatabaseSync): boolean => db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get() === undefined;
+/** Whether the tables are still to be made. */
+export const isEmpty = (db: DatabaseSync): boolean => db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get() === undefined;
 
-/** Whether this call made the tables: another process may have been faster. All or none exist. */
-function createTables(db: DatabaseSync): boolean | undefined {
+/** Makes the tables, all or none, unless another process was faster. undefined: no lock. */
+function createTables(db: DatabaseSync): true | undefined {
   return write(db, () => {
-    if (!isEmpty(db)) return false;
-    db.exec(SCHEMA);
+    if (isEmpty(db)) db.exec(SCHEMA);
     return true;
   });
 }
@@ -74,9 +70,7 @@ function createTables(db: DatabaseSync): boolean | undefined {
  * `rebuild` counts on it. Never throws.
  */
 export function openStore(settings: Settings): Opened {
-  return openAt(settings, DATABASE_FILE, (dataDir) =>
-    marked(dataDir, REBUILDING) ? 'rebuilding' : marked(dataDir, DAMAGED) ? 'damaged' : undefined,
-  );
+  return openAt(settings, DATABASE_FILE, markedState);
 }
 
 /**

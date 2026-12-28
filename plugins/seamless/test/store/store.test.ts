@@ -1,9 +1,10 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { type } from 'node:os';
-import { join } from 'node:path';
-import { recordFailure } from '../../src/store/directory.ts';
+import { dirname, join } from 'node:path';
+import { obstacle, recordFailure } from '../../src/store/directory.ts';
 import { rebuild } from '../../src/store/rebuild.ts';
 import { DATABASE_FILE } from '../../src/store/schema.ts';
 import { loadSqlite } from '../../src/store/sqlite.ts';
@@ -19,6 +20,21 @@ const fresh = (): { settings: Settings; dataDir: string; file: string } => {
 };
 const mode = (path: string): string => (statSync(path).mode & 0o777).toString(8);
 
+const ROOT = process.getuid?.() === 0 && 'root may write anywhere';
+
+/** Runs `work` while the function `name` of node:fs is `replacement`. */
+function withFs<T>(name: 'mkdirSync', replacement: (...args: never[]) => unknown, work: () => T): T {
+  const original = fs[name];
+  try {
+    fs[name] = replacement as unknown as typeof original;
+    syncBuiltinESMExports();
+    return work();
+  } finally {
+    fs[name] = original;
+    syncBuiltinESMExports();
+  }
+}
+
 /** Overwrites the middle of the database: the header stays, the tables are gone. */
 function damage(file: string): void {
   const bytes = readFileSync(file);
@@ -31,9 +47,9 @@ describe('openStore', () => {
     const { settings, dataDir, file } = fresh();
     const before = process.umask();
     const first = openStore(settings);
-    assert.ok(first.state === 'open' && first.created);
     const second = openStore(settings);
-    assert.ok(second.state === 'open' && !second.created);
+    assert.ok(first.state === 'open' && second.state === 'open');
+    assert.deepEqual(all(second.db, 'SELECT * FROM meta'), [], 'who made the tables is not announced here');
     assert.deepEqual(all(first.db, 'PRAGMA journal_mode'), [{ journal_mode: 'delete' }]);
     first.db.close();
     second.db.close();
@@ -48,8 +64,76 @@ describe('openStore', () => {
     assert.equal(openStore({ ...settings, off: true }).state, 'off');
     assert.equal(openStore({ ...settings, dataDir: undefined }).state, 'no-directory');
     assert.ok(!existsSync(dataDir));
+    assert.equal(obstacle(dataDir), undefined);
+    assert.ok(!existsSync(dataDir));
     put(dataDir, 'a file in the way');
-    assert.equal(openStore(settings).state, 'failed');
+    for (const blocked of [settings, { ...settings, dataDir: join(dataDir, 'below') }]) {
+      assert.equal(openStore(blocked).state, 'not-writable');
+      assert.equal(obstacle(blocked.dataDir!), 'not-writable');
+    }
+  });
+
+  test('without the right to write there it says so, whatever is already there', { skip: ROOT }, () => {
+    const { settings, dataDir, file } = fresh();
+    const parent = dirname(dataDir);
+    const states = (): unknown[] => [openStore(settings).state, obstacle(dataDir)];
+    const without = (path: string, rights: number): unknown[] => {
+      const before = statSync(path).mode;
+      chmodSync(path, rights);
+      try {
+        return states();
+      } finally {
+        chmodSync(path, before);
+      }
+    };
+    const denied = ['not-writable', 'not-writable'];
+    mkdirSync(parent, { recursive: true });
+    assert.deepEqual(without(parent, 0o500), denied);
+    assert.ok(!existsSync(dataDir));
+    mkdirSync(dataDir);
+    assert.deepEqual(without(dataDir, 0o500), denied);
+    assert.deepEqual(without(dataDir, 0o000), denied);
+    assert.deepEqual(readdirSync(dataDir), []);
+    openDatabase(settings).close();
+    assert.deepEqual(without(dataDir, 0o500), denied);
+    assert.equal(without(file, 0o400)[0], 'not-writable');
+    openDatabase(settings).close();
+  });
+
+  test('a disk that is full passes by itself', () => {
+    const { settings } = fresh();
+    const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC', syscall: 'mkdir' });
+    const state = withFs('mkdirSync', () => { throw full; }, () => openStore(settings).state);
+    assert.equal(state, 'failed');
+  });
+
+  test('of two systems that claim a new directory at once, the later one leaves it alone', () => {
+    const { settings, dataDir, file } = fresh();
+    const guard = join(dataDir, 'system');
+    const { mkdirSync: original } = fs;
+    const state = withFs(
+      'mkdirSync',
+      (path: string, options: object) => {
+        original(path, options);
+        writeFileSync(guard, 'Plan9\n');
+      },
+      () => openStore(settings).state,
+    );
+    assert.equal(state, 'other-system');
+    assert.equal(readFileSync(guard, 'utf8'), 'Plan9\n');
+    assert.deepEqual(readdirSync(dataDir), ['system']);
+    assert.ok(!existsSync(file));
+  });
+
+  test('a lock is no damage', () => {
+    const { settings, dataDir } = fresh();
+    const other = openDatabase(settings);
+    other.exec('BEGIN EXCLUSIVE');
+    assert.equal(openStore(settings).state, 'busy');
+    assert.deepEqual(readdirSync(dataDir).filter((name) => name === 'damaged'), []);
+    other.exec('ROLLBACK');
+    other.close();
+    openDatabase(settings).close();
   });
 
   test('without full-text search nothing is made', () => {
@@ -103,9 +187,9 @@ describe('openStore', () => {
     const { settings, dataDir, file } = fresh();
     put(join(dataDir, 'system'), `${type()}\n`);
     writeFileSync(file, '');
-    const opened = openStore(settings);
-    assert.ok(opened.state === 'open' && opened.created);
-    opened.db.close();
+    const db = openDatabase(settings);
+    assert.deepEqual(knownDirectories(db), []);
+    db.close();
   });
 
   test('damage stops the memory until a rebuild, and nothing is written', async () => {
@@ -227,7 +311,44 @@ describe('rebuild', () => {
     const db = openDatabase(settings);
     assert.deepEqual(knownDirectories(db), dirs);
     assert.deepEqual(all(db, 'SELECT path FROM handoff'), [{ path: join(dirs[0]!, 'x.md') }]);
+    assert.deepEqual(all(db, 'SELECT * FROM meta'), [{ key: 'announced', value: '1' }]);
     db.close();
+  });
+
+  test('leaves a file alone that somebody still has open for work', async () => {
+    const { settings, dataDir, file } = filled();
+    const bytes = readFileSync(file);
+    const other = openDatabase(settings);
+    for (const lock of ['BEGIN EXCLUSIVE', 'BEGIN IMMEDIATE', 'BEGIN; SELECT count(*) FROM dir']) {
+      other.exec(lock);
+      assert.deepEqual(await rebuild(settings, 0), { state: 'busy' }, lock);
+      other.exec('COMMIT');
+      assert.deepEqual(readFileSync(file), bytes);
+      assert.deepEqual(readdirSync(dataDir).sort(), [DATABASE_FILE, 'seamless.log', 'system']);
+    }
+    other.close();
+    assert.deepEqual(await rebuild(settings, 0), { state: 'done', dirs: 2, stored: 2 });
+  });
+
+  test('throws away what an interrupted one left', async () => {
+    const { settings, dataDir, file } = filled();
+    writeFileSync(`${file}.new`, 'half a database '.repeat(500));
+    writeFileSync(`${file}.new-journal`, 'half a journal');
+    assert.deepEqual(await rebuild(settings, 0), { state: 'done', dirs: 2, stored: 2 });
+    assert.deepEqual(readdirSync(dataDir).sort(), [DATABASE_FILE, 'system']);
+  });
+
+  test('of two that take over one mark, the earlier one stops', async () => {
+    const { settings, dataDir, file } = filled();
+    const mark = join(dataDir, 'rebuilding');
+    writeFileSync(mark, '');
+    const bytes = readFileSync(file);
+    const running = rebuild(settings, 50);
+    assert.equal(readFileSync(mark, 'utf8'), String(process.pid));
+    writeFileSync(mark, 'the later one');
+    assert.deepEqual(await running, { state: 'rebuilding' });
+    assert.equal(readFileSync(mark, 'utf8'), 'the later one');
+    assert.deepEqual(readFileSync(file), bytes);
   });
 
   test('stays away from a running one and takes over from a dead one', async () => {

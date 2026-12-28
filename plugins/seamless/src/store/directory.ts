@@ -4,15 +4,29 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  appendFileSync,
+  constants,
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { type } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Settings } from '../settings.ts';
+import { DATABASE_FILE } from './schema.ts';
 
 /** Why there is no database to work with. */
 export type Unavailable =
   | 'off'
   | 'no-directory'
+  | 'not-writable'
   | 'no-fts5'
   | 'other-system'
   | 'rebuilding'
@@ -47,7 +61,7 @@ const isOurs = (dataDir: string): boolean | undefined => {
  * Two systems that write one SQLite file through a mount destroy it, and opening it to read is
  * enough to break the other's writers, so on `false` nothing in the directory may be touched.
  */
-export function claimDirectory(dataDir: string): boolean {
+function claimDirectory(dataDir: string): boolean {
   const ours = isOurs(dataDir);
   if (ours !== undefined) return ours;
   mkdirSync(dataDir, { recursive: true });
@@ -66,7 +80,44 @@ export function claimDirectory(dataDir: string): boolean {
   return isOurs(dataDir) === true;
 }
 
-export const marked = (dataDir: string, mark: string): boolean => existsSync(join(dataDir, mark));
+/** Errors that stay until somebody changes the directory. A full disk, for one, passes by itself. */
+const LASTING = ['EACCES', 'EPERM', 'EROFS', 'ENOTDIR', 'EEXIST', 'ENOENT', 'ELOOP', 'ENAMETOOLONG'];
+
+const mustWrite = (dir: string): void => accessSync(dir, constants.R_OK | constants.W_OK | constants.X_OK);
+
+/** Makes and claims the data directory. Says what keeps this process from working in it, if anything. */
+export function prepareDirectory(dataDir: string): Unavailable | undefined {
+  try {
+    if (!claimDirectory(dataDir)) return 'other-system';
+    mustWrite(dataDir);
+    const file = join(dataDir, DATABASE_FILE);
+    if (existsSync(file)) accessSync(file, constants.R_OK | constants.W_OK);
+    return undefined;
+  } catch (error) {
+    if (LASTING.includes((error as NodeJS.ErrnoException).code ?? '')) return 'not-writable';
+    throw error;
+  }
+}
+
+/** The mark that keeps every process from opening the database, if there is one. */
+export function markedState(dataDir: string): Unavailable | undefined {
+  const there = (mark: string): boolean => existsSync(join(dataDir, mark));
+  return there(REBUILDING) ? 'rebuilding' : there(DAMAGED) ? 'damaged' : undefined;
+}
+
+/** What would keep a process from making the database in `dataDir`. Makes nothing itself. */
+export function obstacle(dataDir: string): Unavailable | undefined {
+  try {
+    if (isOurs(dataDir) === false) return 'other-system';
+    let nearest = dataDir;
+    while (!lstatSync(nearest, { throwIfNoEntry: false })) nearest = dirname(nearest);
+    if (!statSync(nearest).isDirectory()) return 'not-writable';
+    mustWrite(nearest);
+  } catch {
+    return 'not-writable';
+  }
+  return markedState(dataDir);
+}
 
 /** The primary result code of an error from SQLite, else undefined. */
 function sqliteCode(error: unknown): number | undefined {
@@ -77,7 +128,7 @@ function sqliteCode(error: unknown): number | undefined {
 /** SQLITE_BUSY and SQLITE_LOCKED. */
 export const isBusy = (error: unknown): boolean => [5, 6].includes(sqliteCode(error) ?? -1);
 /** SQLITE_CORRUPT and SQLITE_NOTADB. */
-const isDamage = (error: unknown): boolean => [11, 26].includes(sqliteCode(error) ?? -1);
+export const isDamage = (error: unknown): boolean => [11, 26].includes(sqliteCode(error) ?? -1);
 
 /**
  * What an error may say in the log. Messages quote the text they are about, those of JSON.parse and
