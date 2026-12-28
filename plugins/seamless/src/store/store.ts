@@ -1,60 +1,102 @@
-/** Opens the database. */
+/** Opens the database and writes to it. */
 
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Settings } from '../settings.ts';
+import { claimDirectory, DAMAGED, isBusy, marked, REBUILDING, recordFailure, type Unavailable } from './directory.ts';
 import { DATABASE_FILE, SCHEMA } from './schema.ts';
 import { loadSqlite, type DatabaseSync } from './sqlite.ts';
 
-/** Why there is no database to work with. */
-export type Unavailable =
-  | 'off'
-  | 'no-directory'
-  | 'no-fts5'
-  | 'other-system'
-  | 'rebuilding'
-  | 'damaged'
-  | 'busy'
-  | 'failed';
+export type { Unavailable } from './directory.ts';
 
 export type Opened =
-  | { readonly state: 'open'; readonly db: DatabaseSync; /** This call made the file. */ readonly created: boolean }
+  | { readonly state: 'open'; readonly db: DatabaseSync; /** This call made the tables. */ readonly created: boolean }
   | { readonly state: Unavailable };
 
-/** The database of `settings.dataDir`, made on first use. The caller closes `db`. Never throws. */
-export function openStore(settings: Settings): Opened {
-  if (settings.off) return { state: 'off' };
-  if (settings.dataDir === undefined) return { state: 'no-directory' };
+/** Whether this Node has SQLite with full-text search. Touches no file. */
+function hasFullTextSearch(): boolean {
   const sqlite = loadSqlite();
-  if (!sqlite) return { state: 'no-fts5' };
+  if (!sqlite) return false;
+  const db = new sqlite.DatabaseSync(':memory:');
   try {
-    mkdirSync(settings.dataDir, { recursive: true, mode: 0o700 });
-    const file = join(settings.dataDir, DATABASE_FILE);
-    const created = !existsSync(file);
-    const db = new sqlite.DatabaseSync(file, { timeout: 1000 });
-    db.exec('PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON');
-    if (created) {
-      chmodSync(file, 0o600);
-      db.exec(SCHEMA);
-    }
-    return { state: 'open', db, created };
-  } catch {
-    return { state: 'failed' };
+    return db.prepare("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'").get() !== undefined;
+  } finally {
+    db.close();
   }
 }
 
 /**
- * Runs `work` in one write transaction (BEGIN IMMEDIATE) and returns its result, or undefined when
- * the lock could not be had in time. Other errors roll back and are thrown.
+ * Opens the database `file` of the data directory, or says why not. Every check that can refuse,
+ * `refusal` last, comes before SQLite sees the file. What it creates is for the owner only.
+ */
+export function openAt(
+  settings: Settings,
+  file: string,
+  refusal: (dataDir: string) => Unavailable | undefined,
+): Opened {
+  if (settings.off) return { state: 'off' };
+  const { dataDir } = settings;
+  if (dataDir === undefined) return { state: 'no-directory' };
+  const umask = process.umask(0o077);
+  let db: DatabaseSync | undefined;
+  try {
+    if (!hasFullTextSearch()) return { state: 'no-fts5' };
+    if (!claimDirectory(dataDir)) return { state: 'other-system' };
+    const refused = refusal(dataDir);
+    if (refused) return { state: refused };
+
+    db = new (loadSqlite()!.DatabaseSync)(join(dataDir, file));
+    db.exec('PRAGMA busy_timeout=1000; PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON');
+    const made = isEmpty(db) ? createTables(db) : false;
+    if (made !== undefined) return { state: 'open', db, created: made };
+    db.close();
+    return { state: 'busy' };
+  } catch (error) {
+    db?.close();
+    return { state: recordFailure(settings, error) };
+  } finally {
+    process.umask(umask);
+  }
+}
+
+const isEmpty = (db: DatabaseSync): boolean => db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get() === undefined;
+
+/** Whether this call made the tables: another process may have been faster. All or none exist. */
+function createTables(db: DatabaseSync): boolean | undefined {
+  return write(db, () => {
+    if (!isEmpty(db)) return false;
+    db.exec(SCHEMA);
+    return true;
+  });
+}
+
+/**
+ * The database of `settings.dataDir`, made on first use. The caller closes `db`, within 10 seconds:
+ * `rebuild` counts on it. Never throws.
+ */
+export function openStore(settings: Settings): Opened {
+  return openAt(settings, DATABASE_FILE, (dataDir) =>
+    marked(dataDir, REBUILDING) ? 'rebuilding' : marked(dataDir, DAMAGED) ? 'damaged' : undefined,
+  );
+}
+
+/**
+ * Runs `work` in one write transaction and returns its result, or undefined when the lock could not
+ * be had in time. Other errors roll back and are thrown. IMMEDIATE, because a transaction that
+ * reads first and writes later fails at once instead of waiting.
  */
 export function write<T>(db: DatabaseSync, work: () => T): T | undefined {
-  db.exec('BEGIN IMMEDIATE');
   try {
+    db.exec('BEGIN IMMEDIATE');
     const result = work();
     db.exec('COMMIT');
     return result;
   } catch (error) {
-    db.exec('ROLLBACK');
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // Nothing to roll back: it never began, or SQLite did it on its own.
+    }
+    if (isBusy(error)) return undefined;
     throw error;
   }
 }
