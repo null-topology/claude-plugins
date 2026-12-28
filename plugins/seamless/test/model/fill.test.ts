@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { MODEL_ID } from '../../src/contract.ts';
 import { LEASE_MS } from '../../src/model/lease.ts';
 import type { Settings } from '../../src/settings.ts';
+import { DATABASE_FILE } from '../../src/store/schema.ts';
 import type { DatabaseSync } from '../../src/store/sqlite.ts';
 import { openStore } from '../../src/store/store.ts';
 import { addHandoff } from '../fixtures.ts';
@@ -43,6 +44,16 @@ function count(settings: Settings, table: 'vector' | 'lease'): number {
   return n;
 }
 
+/** Every vector lies under the hash of its own text: the fake worker marks the place the hash begins with. */
+function assertOwnVectors(settings: Settings, expected: number): void {
+  const db = open(settings);
+  const rows = db.prepare('SELECT hash, value FROM vector').all() as { hash: string; value: Uint8Array }[];
+  db.close();
+  assert.equal(rows.length, expected);
+  const strange = rows.filter(({ hash, value }) => new Float32Array(new Uint8Array(value).buffer).indexOf(1) !== Number.parseInt(hash.slice(0, 2), 16));
+  assert.equal(strange.length, 0, `${strange.length} vectors of another text`);
+}
+
 describe('fillVectors', () => {
   test('fills every missing vector once and gives the lease back', async (t) => {
     const settings = settingsFor(scratch(t));
@@ -57,6 +68,7 @@ describe('fillVectors', () => {
     const rows = db.prepare('SELECT model, length(value) AS bytes, count(*) AS n FROM vector GROUP BY model, bytes').all();
     assert.deepEqual(rows.map((row) => ({ ...row })), [{ model: MODEL_ID, bytes: 1536, n: 300 }]);
     db.close();
+    assertOwnVectors(settings, 300);
     assert.equal(count(settings, 'lease'), 0);
 
     assert.equal(await client.fillVectors(settings, 20_000), 0);
@@ -79,13 +91,14 @@ describe('fillVectors', () => {
     const running = client.fillVectors(settings, 30_000);
     while (count(settings, 'vector') < 64) await setTimeout(20);
     process.kill(workerLog(model).pids[0]!, 'SIGKILL');
-    assert.equal(await running, undefined);
+    const left = await running;
     const kept = count(settings, 'vector');
     assert.ok(kept >= 64 && kept < 200, `${kept} kept`);
+    assert.equal(left, 200 - kept);
     assert.equal(count(settings, 'lease'), 0);
 
     assert.equal(await client.fillVectors(settings, 30_000), 0);
-    assert.equal(count(settings, 'vector'), 200);
+    assertOwnVectors(settings, 200);
     // At most the vectors on their way when it was killed are done twice.
     assert.ok(workerLog(model).texts.length <= 200 + 32);
   });
@@ -99,14 +112,71 @@ describe('fillVectors', () => {
     child.kill('SIGKILL');
     await setTimeout(500);
     assert.equal(isAlive(workerLog(model).pids[0]!), false, 'the worker ends with the process that started it');
-    const kept = count(settings, 'vector');
-    assert.equal(await client.fillVectors(settings, 30_000), 200 - kept, 'the lease still holds');
+    assert.equal(await client.fillVectors(settings, 30_000), undefined, 'the lease still holds');
 
     const db = open(settings);
     db.prepare('UPDATE lease SET until = ?').run(Date.now() - 1);
     db.close();
     assert.equal(await client.fillVectors(settings, 30_000), 0);
-    assert.equal(count(settings, 'vector'), 200);
+    assertOwnVectors(settings, 200);
+  });
+
+  test('gives no number while another process fills, so that a caller which repeats ends', async (t) => {
+    const settings = settingsFor(scratch(t));
+    const model = filled(settings, 5, 'quick');
+    const db = open(settings);
+    db.prepare("INSERT INTO lease VALUES ('vectors', 'someone', ?)").run(Date.now() + LEASE_MS);
+    db.close();
+    assert.equal(await client.fillVectors(settings, 20_000), undefined);
+    assert.equal(await client.fillVectors(settings, 0), 5, 'without time it only counts');
+    assert.equal(workerLog(model).pids.length, 0);
+  });
+
+  test('renews its lease while it works', async (t) => {
+    const settings = settingsFor(scratch(t));
+    filled(settings, 200, 'slow');
+    const until = (): number => {
+      const db = open(settings);
+      const lease = db.prepare('SELECT until FROM lease').get() as { until: number };
+      db.close();
+      return lease.until;
+    };
+    const running = client.fillVectors(settings, 30_000);
+    while (count(settings, 'vector') < 32) await setTimeout(20);
+    const first = until();
+    while (count(settings, 'vector') < 96) await setTimeout(20);
+    assert.ok(until() > first);
+    assert.equal(await running, 0);
+  });
+
+  test('keeps a batch while another process has the lock, and stores it afterwards', async (t) => {
+    const settings = settingsFor(scratch(t));
+    const model = filled(settings, 96, 'slow');
+    const running = client.fillVectors(settings, 30_000);
+    while (count(settings, 'vector') < 32) await setTimeout(20);
+    const db = open(settings);
+    db.exec('BEGIN IMMEDIATE');
+    // Longer than one wait of the client.
+    await setTimeout(1300);
+    db.exec('COMMIT');
+    db.close();
+    assert.equal(await running, 0);
+    assertOwnVectors(settings, 96);
+    const { texts, pids } = workerLog(model);
+    assert.equal(texts.length, 96, 'nothing is computed twice');
+    assert.equal(pids.length, 1);
+    assert.equal(count(settings, 'lease'), 0);
+  });
+
+  test('gives the lease back when the vectors cannot be stored', async (t) => {
+    const settings = settingsFor(scratch(t));
+    const model = filled(settings, 5, 'quick');
+    const db = open(settings);
+    db.exec("CREATE TRIGGER full BEFORE INSERT ON vector BEGIN SELECT RAISE(ABORT, 'no space'); END");
+    db.close();
+    assert.equal(await client.fillVectors(settings, 20_000), undefined);
+    assert.equal(count(settings, 'lease'), 0);
+    assert.equal(isAlive(workerLog(model).pids[0]!), false);
   });
 
   test('ignores a lease made before the clock went back', async (t) => {
@@ -125,13 +195,13 @@ describe('fillVectors', () => {
     const results = await Promise.all(
       Array.from({ length: 4 }, () => promisify(execFile)(process.execPath, ['--input-type=module', '-e', program])),
     );
-    const answers = results.map(({ stdout }) => Number(stdout));
-    assert.equal(answers.filter((answer) => answer === 0).length, 1);
-    assert.ok(answers.every((answer) => answer === 0 || answer > 100), String(answers));
+    // 0 from the one that worked, and from one that started when all was done.
+    const answers = results.map(({ stdout }) => stdout.trim());
+    assert.ok(answers.includes('0') && answers.every((answer) => answer === '0' || answer === 'undefined'), String(answers));
     const { texts, pids } = workerLog(model);
     assert.equal(pids.length, 1);
     assert.equal(texts.length, 200);
-    assert.equal(count(settings, 'vector'), 200);
+    assertOwnVectors(settings, 200);
   });
 
   test('holds no lock while the model runs', async (t) => {
@@ -176,23 +246,58 @@ describe('fillVectors', () => {
     assert.equal(workerLog(model).pids.length, 1);
   });
 
-  test('keeps the good vectors of a batch with a text that ends the worker, and does not repeat by itself', async (t) => {
+  test('leaves out a text the model cannot embed, though it is the latest, and does all others', async (t) => {
+    const settings = settingsFor(scratch(t));
+    const model = filled(settings, 40, 'quick');
+    const db = open(settings);
+    addHandoff(db, { path: '/p/.seamless/handoffs/2026-02-01-c.md', lists: { need: ['This one is unfit.'] } });
+    db.close();
+    const reasons: string[] = [];
+    assert.equal(await client.fillVectors(settings, 20_000, (reason) => reasons.push(reason)), 1);
+    assertOwnVectors(settings, 40);
+    assert.equal(count(settings, 'lease'), 0);
+    const { texts, pids } = workerLog(model);
+    assert.equal(texts[0], 'This one is unfit.');
+    assert.equal(texts.length, 41, 'nothing is tried twice');
+    assert.equal(pids.length, 1);
+
+    assert.equal(await client.fillVectors(settings, 20_000), undefined, 'nothing new came of it');
+    assertOwnVectors(settings, 40);
+    assert.equal(count(settings, 'lease'), 0);
+    assert.deepEqual(reasons, []);
+  });
+
+  test('keeps the good vectors of a batch in which the worker ended, says why, and does not repeat by itself', async (t) => {
     const settings = settingsFor(scratch(t));
     const db = open(settings);
     addHandoff(db, { path: '/p/.seamless/handoffs/2026-01-01-a.md', lists: { work: ['will crash', 'last but one', 'latest'] } });
     db.close();
     const model = hollowModel(settings);
-    assert.equal(await client.fillVectors(settings, 20_000), undefined);
-    assert.equal(count(settings, 'vector'), 2);
+    const reasons: string[] = [];
+    const fill = (): Promise<number | undefined> => client.fillVectors(settings, 20_000, (reason) => reasons.push(reason));
+    assert.equal(await fill(), 1);
+    assertOwnVectors(settings, 2);
     assert.equal(count(settings, 'lease'), 0);
     assert.equal(workerLog(model).pids.length, 1);
+    assert.equal(await fill(), undefined);
+    assert.deepEqual(reasons, ['other', 'other']);
   });
 
-  test('is undefined without a model or without a database', async (t) => {
+  test('is undefined without a model', async (t) => {
     const settings = settingsFor(scratch(t));
     filled(settings, 5, 'quick');
     rmSync(join(settings.dataDir!, 'model'), { recursive: true });
     assert.equal(await client.fillVectors(settings, 1000), undefined);
     assert.equal(await client.fillVectors(settingsFor(scratch(t), { SEAMLESS_MEMORY: 'off' }), 1000), undefined);
+  });
+
+  test('is undefined without a database', async (t) => {
+    const settings = settingsFor(scratch(t));
+    const model = hollowModel(settings);
+    mkdirSync(join(settings.dataDir!, DATABASE_FILE));
+    assert.notEqual(openStore(settings).state, 'open');
+    assert.equal(await client.fillVectors(settings, 1000), undefined);
+    assert.equal(await client.fillVectors(settings, 0), undefined);
+    assert.equal(workerLog(model).pids.length, 0);
   });
 });

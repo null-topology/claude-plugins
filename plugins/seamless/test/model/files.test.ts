@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { pbkdf2 } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { pbkdf2, randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -85,6 +85,7 @@ describe('download', () => {
     const { files, asked, headers } = await site(t);
     assert.equal(await download(settings, files, 10_000, false), 'ready');
     assert.deepEqual(listing(settings), Object.keys(CONTENT));
+    assert.equal(statSync(directory(settings)).mode & 0o777, 0o700);
     for (const [name, content] of Object.entries(CONTENT)) {
       assert.ok(readFileSync(join(directory(settings), name)).equals(content));
       assert.equal(statSync(join(directory(settings), name)).mode & 0o777, 0o600);
@@ -140,6 +141,44 @@ describe('download', () => {
     assert.equal(await download(settings, files, 10_000, false), 'failed');
     assert.ok(sent < 20_000_000, `${sent} bytes`);
     assertFailedCleanly(settings);
+  });
+
+  test('hangs up on an error page that never ends', async (t) => {
+    const settings = settingsFor(scratch(t));
+    let closed = false;
+    const { files } = await site(t, (_, response) => {
+      response.on('close', () => (closed = true));
+      response.writeHead(503).write('not now');
+      return true;
+    });
+    assert.equal(await download(settings, files, 60_000, false), 'failed');
+    assertFailedCleanly(settings);
+    // An open answer would keep the process alive until the time limit.
+    for (let i = 0; i < 200 && !closed; i++) await sleep(20);
+    assert.ok(closed);
+  });
+
+  test('works in a directory that cannot be listed, and notes a failure there', async (t) => {
+    const settings = settingsFor(scratch(t));
+    let broken = true;
+    const { files } = await site(t, (_, response) => {
+      if (broken) response.writeHead(500).end();
+      return broken;
+    });
+    mkdirSync(directory(settings), { recursive: true });
+    chmodSync(directory(settings), 0o300);
+    try {
+      assert.equal(await download(settings, files, 10_000, false), 'failed');
+      chmodSync(directory(settings), 0o700);
+      assertFailedCleanly(settings);
+
+      chmodSync(directory(settings), 0o300);
+      broken = false;
+      assert.equal(await download(settings, files, 10_000, true), 'ready');
+    } finally {
+      chmodSync(directory(settings), 0o700);
+    }
+    assert.deepEqual(listing(settings), Object.keys(CONTENT));
   });
 
   test('leaves no file behind when the disk is slower than the refusal', async (t) => {
@@ -232,13 +271,14 @@ describe('download', () => {
     assert.ok(readFileSync(join(directory(settings), 'second.bin')).equals(CONTENT['second.bin']!));
   });
 
-  test('removes what a killed download left', async (t) => {
+  test('removes what a killed download left, and nothing else', async (t) => {
     const settings = settingsFor(scratch(t));
     const { files } = await site(t);
     mkdirSync(directory(settings), { recursive: true });
-    writeFileSync(join(directory(settings), 'first.json.someone.part'), 'half');
+    const others = ['first.json.part', 'first.json.someone.part', 'second.bin.part', `third.zip.${randomUUID()}.part`];
+    for (const name of [...others, `first.json.${randomUUID()}.part`]) writeFileSync(join(directory(settings), name), 'half');
     assert.equal(await download(settings, files, 10_000, false), 'ready');
-    assert.deepEqual(listing(settings), Object.keys(CONTENT));
+    assert.deepEqual(listing(settings), [...Object.keys(CONTENT), ...others].sort());
   });
 
   test('asks nothing when the memory is off or has no directory', async (t) => {

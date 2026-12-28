@@ -1,14 +1,14 @@
 /** The bundles as `npm run build` makes them: what is in them, and what the worker does when run. */
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
 import type { Metafile } from 'esbuild';
-import { bundleClient, hollowModel, scratch, settingsFor, type Client } from './helpers.ts';
+import { bundleClient, hollowModel, scratch, settingsFor, sha256, type Client } from './helpers.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const dist = scratch({ after });
@@ -58,6 +58,17 @@ describe('bundles', () => {
     }
   });
 
+  test('come with the notices of the libraries inside the WebAssembly file, for the same version', () => {
+    const notices = readFileSync(join(ROOT, 'THIRD-PARTY.md'), 'utf8');
+    assert.ok(notices.includes('`THIRD-PARTY-onnxruntime.txt`'));
+    // Taken from the sources of this version; a new version needs its own file.
+    const { version } = JSON.parse(readFileSync(join(ROOT, 'node_modules/onnxruntime-web/package.json'), 'utf8')) as { version: string };
+    assert.deepEqual([version, sha256(readFileSync(join(ROOT, 'THIRD-PARTY-onnxruntime.txt')))], [
+      '1.31.1',
+      '143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3',
+    ]);
+  });
+
   test('import no module that reaches a network', () => {
     const imported = Object.values(metafile.outputs).flatMap(({ imports }) => imports.map(({ path }) => path.replace(/^node:/, '')));
     assert.ok(imported.includes('fs'));
@@ -84,20 +95,27 @@ function run(settings: object, program: string, log: string): { stdout: string; 
 }
 
 describe('the bundled worker', () => {
-  test('gives up at once, silently, on files that are no model', async (t) => {
+  test('gives up at once, silently, on files that are not the pinned ones', async (t) => {
     const home = scratch(t);
     const settings = settingsFor(home);
     const model = hollowModel(settings);
     const { embed } = (await import(clientFile)) as Client;
-    const start = performance.now();
-    assert.equal(await embed(settings, ['one'], 30_000), undefined);
-    // A tokenizer that loads, before a model that does not.
-    const tokenizer = JSON.stringify({ added_tokens: [], normalizer: null, pre_tokenizer: null, post_processor: null, decoder: null, model: { type: 'WordPiece', vocab: { '[UNK]': 0 }, unk_token: '[UNK]' } });
-    writeFileSync(join(model, 'tokenizer.json'), tokenizer.padEnd(711_661));
-    assert.equal(await embed(settings, ['one'], 30_000), undefined);
-    assert.ok(performance.now() - start < 10_000);
-    const direct = spawnSync(process.execPath, [join(dist, 'worker.js'), model], { input: '["one"]\n', encoding: 'utf8' });
-    assert.equal(direct.stdout, '');
+    const reasons: string[] = [];
+    assert.equal(await embed(settings, ['one'], 30_000, (reason) => reasons.push(reason)), undefined);
+    assert.deepEqual(reasons, ['files']);
+
+    // Its stdin stays open, so that it ends by itself or not at all.
+    const worker = spawn(process.execPath, [join(dist, 'worker.js'), model]);
+    t.after(() => worker.kill('SIGKILL'));
+    let out = '';
+    worker.stdout.on('data', (chunk) => (out += chunk));
+    worker.stdin.on('error', () => {});
+    worker.stdin.write('["one"]\n');
+    const timer = setTimeout(() => worker.kill('SIGKILL'), 30_000);
+    const code = await new Promise((resolve) => worker.on('close', resolve));
+    clearTimeout(timer);
+    assert.equal(code, 3);
+    assert.equal(out, '');
 
     const { stdout, stderr, attempts } = run(settings, "await embed(settings, ['one'], 30000);", join(home, 'network'));
     assert.deepEqual({ stdout, stderr, attempts }, { stdout: '', stderr: '', attempts: '' });

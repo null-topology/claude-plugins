@@ -98,9 +98,10 @@ describe('with the real model', { skip: !DATA }, () => {
     const closeness = vectors.map((vector, index) => dot(vector, reference.subarray(index * 384, (index + 1) * 384)));
     const order = closeness.map((_, index) => index).sort((a, b) => closeness[a]! - closeness[b]!);
     t.diagnostic(`${texts.length} texts, least ${closeness[order[0]!]}, median ${closeness[order[order.length >> 1]!]}`);
-    const misses = order.filter((index) => !(closeness[index]! >= 0.995));
+    // The reference was made in batches, where the vector of a text depends a little on its neighbours.
+    const misses = order.filter((index) => !(closeness[index]! >= 0.993));
     // Numbers only: the texts may be private.
     for (const index of misses.slice(0, 20)) t.diagnostic(`miss: text ${index}, ${texts[index]!.length} characters, ${closeness[index]}`);
-    assert.equal(misses.length, 0, `${misses.length} texts below 0.995`);
+    assert.equal(misses.length, 0, `${misses.length} texts below 0.993`);
   });
 });

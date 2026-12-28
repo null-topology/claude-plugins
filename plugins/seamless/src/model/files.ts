@@ -1,7 +1,7 @@
 /** The files of the embedding model: where they lie, whether they are whole, the download. */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { createReadStream, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -44,6 +44,8 @@ const TIME_LIMIT = 10 * 60_000;
 const RETRY_AFTER = 24 * 60 * 60_000;
 /** Ending of a file that is still being written. */
 const PARTIAL = '.part';
+/** What follows the file's name while it is written. */
+const LEFTOVER = /^\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.part$/;
 
 export function modelDirectory(dataDir: string): string {
   return join(dataDir, 'model');
@@ -57,6 +59,16 @@ export function modelReady(settings: Settings): boolean {
     const found = statSync(join(directory, name), { throwIfNoEntry: false });
     return found !== undefined && found.isFile() && found.size === bytes;
   });
+}
+
+/** With this code the worker ends when a file is not the pinned one. */
+export const NOT_PINNED = 3;
+
+/** The content of a model file; undefined when it is not the pinned one. */
+export function readPinned(directory: string, name: string): Buffer | undefined {
+  const content = readFileSync(join(directory, name));
+  const pinned = PINNED.find((file) => file.name === name)?.sha256;
+  return createHash('sha256').update(content).digest('hex') === pinned ? content : undefined;
 }
 
 export type Download = 'ready' | 'later' | 'failed';
@@ -100,15 +112,14 @@ export async function download(
     return 'failed';
   }
 
+  const partial = (file: ModelFile): string => join(directory, `${file.name}.${holder}${PARTIAL}`);
   let done = false;
   try {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    // Whoever left these is gone: the lease is ours.
-    removePartial(directory, '');
+    removeLeftovers(directory, files);
     // Again: another process may have finished between the first look and the lease.
     const wanted = await missing(directory, files);
     const signal = AbortSignal.timeout(timeLimit);
-    const partial = (file: ModelFile): string => join(directory, `${file.name}.${holder}${PARTIAL}`);
     for (const file of wanted) await fetchFile(file, partial(file), signal);
     for (const file of wanted) renameSync(partial(file), join(directory, file.name));
     done = true;
@@ -116,8 +127,14 @@ export async function download(
     // Recorded below.
   }
   clearInterval(renewal);
+  for (const file of files) {
+    try {
+      rmSync(partial(file), { force: true });
+    } catch {
+      // Left to the next download.
+    }
+  }
   try {
-    removePartial(directory, holder);
     inStore(settings, (db) => {
       if (done) {
         setValue(db, 'model', MODEL_ID);
@@ -154,14 +171,24 @@ async function isWhole(path: string, file: ModelFile): Promise<boolean> {
 
 async function fetchFile(file: ModelFile, target: string, signal: AbortSignal): Promise<void> {
   const response = await fetch(file.url, { signal });
-  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+  try {
+    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+    await store(response.body, file, target, signal);
+  } catch (error) {
+    // An answer nobody reads to its end keeps the process alive. One that was read refuses this.
+    await response.body?.cancel().catch(() => {});
+    throw error;
+  }
+}
+
+async function store(body: ReadableStream<Uint8Array>, file: ModelFile, target: string, signal: AbortSignal): Promise<void> {
   const hash = createHash('sha256');
   let size = 0;
   // A stream that opens the file itself can do so after the pipeline has failed and the caller has cleaned up.
   const output = await open(target, 'wx', 0o600);
   try {
     await pipeline(
-      response.body,
+      body,
       async function* (chunks: AsyncIterable<Uint8Array>) {
         for await (const chunk of chunks) {
           size += chunk.length;
@@ -179,9 +206,15 @@ async function fetchFile(file: ModelFile, target: string, signal: AbortSignal): 
   if (size !== file.bytes || hash.digest('hex') !== file.sha256) throw new Error('not the pinned file');
 }
 
-function removePartial(directory: string, holder: string): void {
-  for (const name of readdirSync(directory)) {
-    if (name.endsWith(`${holder}${PARTIAL}`)) rmSync(join(directory, name), { force: true });
+/** Removes what killed downloads left; to be called with the lease. Other files are somebody else's. */
+function removeLeftovers(directory: string, files: readonly ModelFile[]): void {
+  try {
+    for (const name of readdirSync(directory)) {
+      const own = files.some((file) => name.startsWith(`${file.name}.`) && LEFTOVER.test(name.slice(file.name.length)));
+      if (own) rmSync(join(directory, name), { force: true });
+    }
+  } catch {
+    // They only take space, which is no reason to do without the model.
   }
 }
 

@@ -60,6 +60,21 @@ describe('embed', () => {
     assert.ok(performance.now() - start < 5000);
   });
 
+  test('tells files that are not the pinned ones from any other end of the worker, and nothing else', async (t) => {
+    const settings = settingsFor(scratch(t));
+    hollowModel(settings);
+    const reasons: string[] = [];
+    const embed = (text: string, timeoutMs: number): Promise<Float32Array[] | undefined> =>
+      client.embed(settings, [text], timeoutMs, (reason) => reasons.push(reason));
+    assert.equal(await embed('forged', 30_000), undefined);
+    assert.equal(await embed('crash', 30_000), undefined);
+    assert.deepEqual(reasons, ['files', 'other']);
+    assert.equal(await embed('hang', 500), undefined);
+    assert.equal(await embed('unfit', 30_000), undefined, 'a text without a vector');
+    assert.equal((await embed('one', 30_000))?.length, 1);
+    assert.equal(reasons.length, 2);
+  });
+
   test('starts nothing without a whole model, without time, without texts, or when off', async (t) => {
     const home = scratch(t);
     const settings = settingsFor(home);
