@@ -256,7 +256,8 @@ describe('the background work of the server', () => {
       SIGKILL: (child: ReturnType<typeof start>) => child.kill('SIGKILL'),
     };
     const start = (home: Home) => spawn(process.execPath, [join(dist, 'server.js')], { env: serverEnvironment(home), cwd: home.path, stdio: ['pipe', 'pipe', 'ignore'] });
-    await Promise.all(Object.entries(ends).map(async ([name, end]) => {
+    // All are waited for: one that goes on after the test would start a server that nobody ends.
+    const results = await Promise.allSettled(Object.entries(ends).map(async ([name, end]) => {
       const home = new Home();
       const hangs = name.includes('no answer');
       many(home, 40, hangs ? 'hang' : 'slow');
@@ -266,15 +267,17 @@ describe('the background work of the server', () => {
       let gone = false;
       server.on('exit', () => (gone = true));
       const send = (message: object) => server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-      send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
-      await new Promise((resolve) => server.stdout.once('data', resolve));
-      // Nothing starts before the client has said that it is ready.
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      assert.ok(!existsSync(join(home.path, 'data', DATABASE_FILE)));
-      send({ method: 'notifications/initialized' });
-      await until(() => workerLog(model).texts.length > 0, 'a worker is at it');
-      end(server);
       try {
+        send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+        await new Promise((resolve) => server.stdout.once('data', resolve));
+        // Nothing starts before the client has said that it is ready.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.ok(!existsSync(join(home.path, 'data', DATABASE_FILE)));
+        send({ method: 'notifications/initialized' });
+        // Not by workerLog, which cannot read a log that is only just being made.
+        const log = join(model, 'worker.log');
+        await until(() => existsSync(log) && readFileSync(log, 'utf8').includes('"text"'), 'a worker is at it');
+        end(server);
         await until(() => gone, `${name}: the server is gone`);
       } finally {
         server.kill('SIGKILL');
@@ -292,6 +295,7 @@ describe('the background work of the server', () => {
       await until(() => rows(home, 'SELECT 1 FROM vector').length === 80, `${name}: the rest is filled`, 20_000);
       await next.close();
     }));
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
   });
 });
 
