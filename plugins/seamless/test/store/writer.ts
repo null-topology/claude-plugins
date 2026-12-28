@@ -1,10 +1,11 @@
 /**
  * A process that writes handoffs and stores each as the hook does: open, store, close.
  *
- * Usage: writer.ts <home> <name> <count>; count 0 rewrites the same few files until it is killed.
- * Prints how many of its files were stored.
+ * Usage: writer.ts <home> <name> <count>; count 0 rewrites the same few files until it is killed,
+ * and says so on stdout once the first is stored. Otherwise prints how many of its files were stored.
  */
 
+import { writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { openStore } from '../../src/store/store.ts';
 import { storeFile } from '../../src/store/sync.ts';
@@ -25,5 +26,6 @@ for (let i = 0; count === '0' || i < Number(count); i++) {
   if (opened.state !== 'open') continue;
   if (storeFile(opened.db, path)?.changed) stored++;
   opened.db.close();
+  if (count === '0' && stored === 1) writeSync(1, 'at work');
 }
 process.stdout.write(String(stored));

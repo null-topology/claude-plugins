@@ -24,22 +24,25 @@ test('8 processes store 320 handoffs while others are killed at work', { timeout
   let killed = 0;
   const victims = Array.from({ length: 3 }, async (_, lane) => {
     while (working) {
-      const victim = spawn(process.execPath, [WRITER, home, `victim${lane}`, '0'], { stdio: 'ignore' });
-      const ended = new Promise((resolve) => victim.once('exit', resolve));
-      await sleep(150 + Math.random() * 150);
+      const victim = spawn(process.execPath, [WRITER, home, `victim${lane}`, '0'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      const ended = new Promise((resolve) => victim.once('exit', (_code, signal) => resolve(signal)));
+      const atWork = new Promise((resolve) => victim.stdout.once('data', () => resolve(true)));
+      const wrote = await Promise.race([atWork, ended.then(() => false)]);
+      await sleep(Math.random() * 150);
       victim.kill('SIGKILL');
-      await ended;
-      killed++;
+      if ((await ended) === 'SIGKILL' && wrote) killed++;
     }
   });
   const stored = await Promise.all(writers).finally(() => (working = false));
   await Promise.all(victims);
-  assert.ok(killed >= 3, `${killed} killed`);
+  assert.ok(killed >= 3, `${killed} killed at work`);
   // A writer may give up on the lock after a second, but hardly ever does.
   const total = stored.reduce((sum, n) => sum + Number(n), 0);
   assert.ok(total >= 310, `${total} of 320 stored at once`);
 
   const db = openDatabase(settings);
+  const lanes = all(db, "SELECT DISTINCT substr(task, 1, 7) AS lane FROM handoff WHERE task LIKE 'victim%' ORDER BY lane");
+  assert.deepEqual(lanes, [{ lane: 'victim0' }, { lane: 'victim1' }, { lane: 'victim2' }], 'their work was in the database');
   assert.equal(catchUp(db, [dir], Infinity).complete, true);
   assert.deepEqual(all(db, 'PRAGMA integrity_check'), [{ integrity_check: 'ok' }]);
   assert.deepEqual(all(db, 'PRAGMA foreign_key_check'), []);
