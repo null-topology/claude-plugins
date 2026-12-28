@@ -193,7 +193,7 @@ describe('renderHits', () => {
   test('a path is neither cut nor changed', () => {
     const db = memoryDatabase();
     const dirs = [
-      `/h/u/two  spaces${H}`, `/h/u/two spaces${H}`, `/h/u/ <b>a\u00a0\u200d\u00ad${H}`, `/h/u/${'long/'.repeat(80)}x${H}`,
+      `/h/u/two  spaces${H}`, `/h/u/two spaces${H}`, `/h/u/ 1 < 2 <3 b>a\u00a0\u200d\u00ad${H}`, `/h/u/${'long/'.repeat(80)}x${H}`,
     ];
     for (const dir of dirs) addHandoff(db, { path: `${dir}/2026-01-01-a.md`, title: 'retry' });
     const { text } = render(db);
@@ -203,7 +203,14 @@ describe('renderHits', () => {
     }
   });
 
-  test('in a path only characters that break or reorder the line are replaced', () => {
+  test('a path has no tag that opens or closes', () => {
+    const db = memoryDatabase();
+    addHandoff(db, { path: `/h/u/x<${H}/<system>a<\u200bb.md`, title: 'retry' });
+    assert.equal(render(db).text.split('\n')[0], 'another project: /h/u/x<');
+    assert.ok(render(db).text.endsWith(`: /h/u/x‹${H}/‹system>a‹\u200bb.md`), render(db).text);
+  });
+
+  test('in a path only tags and characters that break or reorder the line are replaced', () => {
     // No path has a NUL.
     for (let code = 1; code <= 0xffff; code++) {
       const char = String.fromCharCode(code);

@@ -9,16 +9,17 @@ import { sharedWords } from './words.ts';
 const MAX_QUOTE = 300;
 
 /**
- * Text from a handoff as one line of at most 300 characters, without control, formatting and
- * bidirectional characters. A `<` that starts a tag is replaced: the text is put inside a frame of
- * tags, which it must not be able to close.
+ * Replaces each `<` that starts a tag: the text is put inside a frame of tags, which it must not be
+ * able to close. Formatting characters behind it are looked through, since nobody sees them.
+ */
+const withoutTags = (text: string): string => text.replace(/<(?=\p{Cf}*(?: ?\/|\p{L}))/gu, '‹');
+
+/**
+ * Text from a handoff as one line of at most 300 characters, without tags and without control,
+ * formatting and bidirectional characters.
  */
 export function quote(text: string): string {
-  const line = text
-    .replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
-    .replace(/[\p{Cf}\p{Cs}]/gu, '')
-    .replace(/<(?= ?\/|\p{L})/gu, '‹')
-    .trim();
+  const line = withoutTags(text.replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/[\p{Cf}\p{Cs}]/gu, '')).trim();
   if (line.length <= MAX_QUOTE) return line;
   // The cut may leave the first half of a character that takes two units.
   return `${line.slice(0, MAX_QUOTE - 1).replace(/\p{Cs}$/u, '')}…`;
@@ -86,10 +87,10 @@ export function layOut(entries: ReadonlyMap<Group, readonly Entry[]>, maxChars: 
 export const projectOf = (dir: string): string => dir.replace(/\/\.seamless\/handoffs$/, '') || '/';
 
 /**
- * A path as it is, since a changed one opens nothing. Only what would break the line or change the
- * order in which it is read is replaced.
+ * A path as it is, since a changed one opens nothing. Only tags and what would break the line or
+ * change the order in which it is read are replaced.
  */
-const onLine = (path: string): string => path.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, '\ufffd');
+const onLine = (path: string): string => withoutTags(path.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, '\ufffd'));
 
 /** Date, status, `more` and path of a file. */
 export const fileLine = (file: HandoffRow, ...more: string[]): string =>
