@@ -166,3 +166,16 @@ export function isUnfinished(task: Task): boolean {
     && (task.files.some((file) => file.file === newest.next) || existsSync(`${newest.dir}/${newest.next}`));
   return !continued;
 }
+
+/** Whether the task comes from a time before handoffs had a status, so that nobody can say if it is open. */
+export const hasNoStatus = ({ files: [newest] }: Task): boolean => newest!.status === '' && !newest!.standing;
+
+/** Whole days from the date of the newest file to `today`; undefined without a date. */
+export function daysUntouched(task: Task, today = new Date()): number | undefined {
+  const { date } = task.files[0]!;
+  const touched = /^\d{4}-\d\d-\d\d$/.test(date) ? Date.parse(date) : NaN;
+  if (Number.isNaN(touched)) return undefined;
+  // Both ends at midnight UTC, since a day of local time can have 23 hours.
+  const now = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.max(0, (now - touched) / 86_400_000);
+}

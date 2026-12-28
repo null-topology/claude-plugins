@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveScope, type Scope } from '../../src/scope.ts';
 import { readSettings, type Environment } from '../../src/settings.ts';
-import { isUnfinished, taskAt, visibleTasks, type Task } from '../../src/search/tasks.ts';
+import { daysUntouched, hasNoStatus, isUnfinished, taskAt, visibleTasks, type Task } from '../../src/search/tasks.ts';
 import { addHandoff, memoryDatabase, type FixtureHandoff } from '../fixtures.ts';
 
 const H = '/.seamless/handoffs';
@@ -296,5 +296,30 @@ describe('isUnfinished', () => {
   test('standing work never counts', () => {
     assert.equal(unfinished({ path, status: 'active', standing: true }), false);
     assert.equal(unfinished({ path, status: 'frozen', standing: true }), false);
+  });
+});
+
+describe('the newest file of a task', () => {
+  const taskOf = (...handoffs: FixtureHandoff[]): Task =>
+    tasksOf(handoffs.map((handoff) => ({ task: 'a', ...handoff, path: `/p${H}/${handoff.path}` })))[0]!;
+
+  test('says whether the task has a status', () => {
+    assert.equal(hasNoStatus(taskOf({ path: '2026-01-01-a.md', status: '' })), true);
+    assert.equal(hasNoStatus(taskOf({ path: '2026-01-01-a.md', status: 'active' })), false);
+    assert.equal(hasNoStatus(taskOf({ path: '2026-01-01-a.md', status: '' }, { path: '2026-01-02-a.md', status: 'done' })), false);
+    assert.equal(hasNoStatus(taskOf({ path: '2026-01-01-a.md', status: 'done' }, { path: '2026-01-02-a.md', status: '' })), true);
+    assert.equal(hasNoStatus(taskOf({ path: '2026-01-01-a.md', status: '', standing: true })), false);
+  });
+
+  test('gives the days since the task was touched, by the calendar', () => {
+    const days = (date: string, today: Date) => daysUntouched(taskOf({ path: 'a.md', date }), today);
+    assert.equal(days('2026-01-01', new Date(2026, 0, 1, 0, 1)), 0);
+    assert.equal(days('2026-01-01', new Date(2026, 0, 2, 0, 1)), 1);
+    assert.equal(days('2026-03-01', new Date(2026, 3, 1, 23, 59)), 31);
+    assert.equal(days('2026-10-01', new Date(2026, 10, 1, 12)), 31);
+    assert.equal(days('2026-01-02', new Date(2026, 0, 1, 12)), 0, 'a date ahead');
+    for (const date of ['', 'soon', '2026-13-45']) assert.equal(days(date, new Date(2026, 0, 1)), undefined);
+    const two = taskOf({ path: '2026-01-01-a.md' }, { path: '2026-01-05-a.md' });
+    assert.equal(daysUntouched(two, new Date(2026, 0, 6)), 1);
   });
 });
