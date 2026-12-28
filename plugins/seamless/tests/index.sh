@@ -1474,8 +1474,11 @@ test_wiring() {
     '[{"matcher":"Write","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/scripts/check-handoff-name.sh\"","timeout":5}]}]' \
     "$(jq -c .hooks.PreToolUse "$plugin/hooks/hooks.json")"
   expect "hooks.json: PostToolUse entry" \
-    '[{"matcher":"Write|Edit|MultiEdit|Bash","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/scripts/post-tool-index.sh\"","timeout":5}]}]' \
+    '[{"matcher":"Write|Edit|MultiEdit|Bash","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/scripts/post-tool-index.sh\"","timeout":5}]},{"matcher":"Write|Edit|MultiEdit|Bash","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/scripts/memory-hook.sh\" tool","timeout":10}]}]' \
     "$(jq -c .hooks.PostToolUse "$plugin/hooks/hooks.json")"
+  expect "hooks.json: SessionStart entries" \
+    '[{"matcher":"startup|clear|resume|compact","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/scripts/session-start-context.sh\" \"${CLAUDE_PLUGIN_DATA}\"","timeout":10}]},{"matcher":"startup|clear","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/scripts/memory-hook.sh\" start","timeout":10}]}]' \
+    "$(jq -c .hooks.SessionStart "$plugin/hooks/hooks.json")"
 }
 
 # --- timing --------------------------------------------------------------------------------------
