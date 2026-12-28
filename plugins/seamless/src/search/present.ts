@@ -33,17 +33,44 @@ export function renderHits(
   hits: ReadonlyMap<Group, readonly Ranked[]>,
   query: Query,
   options: { readonly maxChars: number; readonly closeness: boolean },
-): { text: string; shown: number; left: number } {
+): LaidOut {
+  return layOut(
+    new Map([...hits].map(([group, ranked]) => [group, ranked.map((hit) => entryOf(db, hit, query, options.closeness))])),
+    options.maxChars,
+  );
+}
+
+/** A task as `renderHits` shows it. */
+export const entryOf = (db: DatabaseSync, hit: Ranked, query: Query, withCloseness: boolean): Entry =>
+  ({ dir: hit.task.dir, lines: linesOf(db, hit, query, withCloseness) });
+
+/** What is said of one task or file. The lines hold text from handoffs only as `quote` returns it. */
+export interface Entry {
+  readonly dir: string;
+  readonly lines: readonly string[];
+}
+
+export interface LaidOut {
+  readonly text: string;
+  readonly shown: number;
+  readonly left: number;
+}
+
+/**
+ * Entries under the headings of their groups. One that no longer fits into `maxChars` is left out
+ * whole and counted in `left`.
+ */
+export function layOut(entries: ReadonlyMap<Group, readonly Entry[]>, maxChars: number): LaidOut {
   let text = '';
   let shown = 0;
   let left = 0;
   let lastHeading = '';
   for (const group of GROUPS) {
-    for (const hit of hits.get(group) ?? []) {
-      const heading = group === 'other' ? `another project: ${projectOf(hit.task.dir)}` : group;
-      const lines = [...(heading === lastHeading ? [] : [heading]), ...linesOf(db, hit, query, options.closeness)];
+    for (const entry of entries.get(group) ?? []) {
+      const heading = group === 'other' ? `another project: ${onLine(projectOf(entry.dir))}` : group;
+      const lines = [...(heading === lastHeading ? [] : [heading]), ...entry.lines];
       const longer = (text === '' ? '' : `${text}\n`) + lines.join('\n');
-      if (longer.length > options.maxChars) {
+      if (longer.length > maxChars) {
         left++;
         continue;
       }
@@ -56,7 +83,7 @@ export function renderHits(
 }
 
 /** The directory a session would start in, for a handoff directory at its usual place. */
-const projectOf = (dir: string): string => onLine(dir.replace(/\/\.seamless\/handoffs$/, '') || '/');
+export const projectOf = (dir: string): string => dir.replace(/\/\.seamless\/handoffs$/, '') || '/';
 
 /**
  * A path as it is, since a changed one opens nothing. Only what would break the line or change the
@@ -64,7 +91,8 @@ const projectOf = (dir: string): string => onLine(dir.replace(/\/\.seamless\/han
  */
 const onLine = (path: string): string => path.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, '\ufffd');
 
-const fileLine = (file: HandoffRow, ...more: string[]): string =>
+/** Date, status, `more` and path of a file. */
+export const fileLine = (file: HandoffRow, ...more: string[]): string =>
   `${[quote(file.date) || 'no date', quote(file.status) || 'no status', ...more].join(', ')}: ${onLine(file.path)}`;
 
 function linesOf(db: DatabaseSync, hit: Ranked, query: Query, withCloseness: boolean): string[] {
