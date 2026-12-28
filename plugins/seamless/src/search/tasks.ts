@@ -1,4 +1,7 @@
-/** The tasks a session may see. Whatever is shown, ranked or counted starts from `visibleTasks`. */
+/**
+ * The tasks a session may see. Whatever is shown, ranked or counted starts from `visibleTasks`, and
+ * whatever is said of one given file from `taskAt`.
+ */
 
 import { existsSync } from 'node:fs';
 import { GROUPS, type Group, type HandoffRow } from '../contract.ts';
@@ -26,49 +29,83 @@ const newestFirst = (a: HandoffRow, b: HandoffRow): number =>
   compare(b.date, a.date) || Number(a.status === 'frozen') - Number(b.status === 'frozen') || byDate(a, b);
 
 /**
- * The visible tasks, nearest group first, the newest first within a group. Files that are gone
- * and further copies of the same content are left out before files are joined.
+ * The visible tasks, nearest group first, the newest first within a group. Files that are gone and
+ * tasks that are copies of a part or the whole of another one are left out.
  */
 export function visibleTasks(
   db: DatabaseSync,
   scope: Scope,
   exists: (path: string) => boolean = existsSync,
 ): Task[] {
-  const dirs = (db.prepare('SELECT id, path FROM dir ORDER BY path').all() as unknown as { id: number; path: string }[])
-    .map((dir) => ({ ...dir, group: groupOf(scope, dir.path) }));
-  const select = db.prepare(
+  const dirs = db.prepare('SELECT id, path FROM dir ORDER BY path').all() as unknown as Directory[];
+  const tasks = GROUPS.flatMap((group) =>
+    dirs.filter(({ path }) => groupOf(scope, path) === group).flatMap((dir) => tasksIn(db, dir, group, exists)));
+  const kept = withoutCopies(tasks);
+  return GROUPS.flatMap((group) =>
+    kept.filter((task) => task.group === group).sort((a, b) => newestFirst(a.files[0]!, b.files[0]!)));
+}
+
+/**
+ * The whole task of the file at `path`, also when `visibleTasks` leaves it out as a copy. Undefined
+ * when the file is not stored, not visible or gone.
+ */
+export function taskAt(
+  db: DatabaseSync,
+  scope: Scope,
+  path: string,
+  exists: (path: string) => boolean = existsSync,
+): Task | undefined {
+  const dir = db.prepare('SELECT id, path FROM dir WHERE id = (SELECT dir FROM handoff WHERE path = ?)').get(path) as
+    unknown as Directory | undefined;
+  const group = dir && groupOf(scope, dir.path);
+  if (!group) return undefined;
+  return tasksIn(db, dir, group, exists).find((task) => task.files.some((file) => file.path === path));
+}
+
+interface Directory {
+  readonly id: number;
+  readonly path: string;
+}
+
+function tasksIn(db: DatabaseSync, dir: Directory, group: Group, exists: (path: string) => boolean): Task[] {
+  const rows = db.prepare(
     `SELECT id, path, file, date, status, task, ticket, started, previous, next, standing, title, summary,
        tags, related, content_hash AS contentHash
      FROM handoff WHERE dir = ? ORDER BY file`,
-  );
+  ).all(dir.id) as unknown as Stored[];
+  const files = rows.filter((row) => exists(row.path)).map((row): HandoffRow => ({
+    ...row,
+    dir: dir.path,
+    standing: row.standing === 1,
+    tags: JSON.parse(row.tags) as string[],
+    related: JSON.parse(row.related) as string[],
+  }));
+  return join(files).map((joined) => {
+    const name = joined.find((file) => file.task !== '')?.task ?? joined[0]!.file.replace(/\.md$/, '');
+    return { dir: dir.path, group, name, files: joined };
+  });
+}
 
-  const contents = new Set<string>();
-  const tasks: Task[] = [];
-  for (const group of GROUPS) {
-    const found: Task[] = [];
-    for (const dir of dirs) {
-      if (dir.group !== group) continue;
-      const files: HandoffRow[] = [];
-      for (const row of select.all(dir.id) as unknown as Stored[]) {
-        if (contents.has(row.contentHash) || !exists(row.path)) continue;
-        contents.add(row.contentHash);
-        files.push({
-          ...row,
-          dir: dir.path,
-          standing: row.standing === 1,
-          tags: JSON.parse(row.tags) as string[],
-          related: JSON.parse(row.related) as string[],
-        });
-      }
-      for (const joined of join(files)) {
-        const newest = joined[0]!;
-        const name = joined.find((file) => file.task !== '')?.task ?? newest.file.replace(/\.md$/, '');
-        found.push({ dir: dir.path, group, name, files: joined });
-      }
+/**
+ * `tasks`, which come nearest group first and by directory, without those whose contents are all in
+ * one other task of a nearer or the same group. Of equal ones the first stays.
+ */
+function withoutCopies(tasks: readonly Task[]): Task[] {
+  const contents = tasks.map((task) => new Set(task.files.map((file) => file.contentHash)));
+  const having = new Map<string, number[]>();
+  contents.forEach((hashes, i) => {
+    for (const hash of hashes) {
+      const others = having.get(hash);
+      if (others) others.push(i);
+      else having.set(hash, [i]);
     }
-    tasks.push(...found.sort((a, b) => newestFirst(a.files[0]!, b.files[0]!)));
-  }
-  return tasks;
+  });
+  return tasks.filter((task, i) => {
+    const own = contents[i]!;
+    return !having.get(task.files[0]!.contentHash)!.some((j) =>
+      (j < i || (j > i && tasks[j]!.group === task.group && contents[j]!.size > own.size))
+      && [...own].every((hash) => contents[j]!.has(hash)));
+  });
 }
 
 type Stored = Omit<HandoffRow, 'dir' | 'standing' | 'tags' | 'related'> & {
@@ -124,7 +161,7 @@ export function isUnfinished(task: Task): boolean {
   const newest = task.files[0]!;
   if (newest.standing) return false;
   if (newest.status !== 'frozen') return newest.status === 'active';
-  // The file may be there without being in `files`: not stored yet, or a copy of one that is shown.
+  // The file may be there without being in `files`, when it is not stored yet.
   const continued = isFileName(newest.next)
     && (task.files.some((file) => file.file === newest.next) || existsSync(`${newest.dir}/${newest.next}`));
   return !continued;

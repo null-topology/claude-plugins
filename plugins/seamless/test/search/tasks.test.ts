@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveScope, type Scope } from '../../src/scope.ts';
 import { readSettings, type Environment } from '../../src/settings.ts';
-import { isUnfinished, visibleTasks, type Task } from '../../src/search/tasks.ts';
+import { isUnfinished, taskAt, visibleTasks, type Task } from '../../src/search/tasks.ts';
 import { addHandoff, memoryDatabase, type FixtureHandoff } from '../fixtures.ts';
 
 const H = '/.seamless/handoffs';
@@ -139,18 +139,89 @@ describe('visibleTasks: what is left out', () => {
     assert.deepEqual(others.map(({ group, dir, files }) => [group, dir, files.length]), [['other', `/h/u/b${H}`, 3]]);
   });
 
+  /** The files of task a in one project, one per day, with the content of that day. */
+  const days = (project: string, ...list: readonly number[]) => list.map((day) => ({
+    path: `${project}${H}/2026-01-0${day}-a.md`, task: 'a', contentHash: `day${day}`,
+  }));
+  const seen = (tasks: readonly Task[]) =>
+    tasks.map(({ group, dir, files }) => `${group} ${dir.slice(0, -H.length)} ${files.map((file) => file.date.slice(-1)).join('')}`);
+
+  test('a clone that has gone on keeps all its days, and the one behind is left out', () => {
+    assert.deepEqual(seen(tasksOf([...days('/h/u/a', 1, 2), ...days('/h/u/b', 1, 2, 5)])), ['other /h/u/b 521']);
+    // Equal contents under two paths are one content.
+    const twice = [...days('/h/u/a', 1), { ...days('/h/u/a', 2)[0]!, contentHash: 'day1' }];
+    assert.deepEqual(seen(tasksOf([...twice, ...days('/h/u/b', 1, 2)])), ['other /h/u/b 21']);
+  });
+
+  test('a task is not left out for one in a group further away, nor for several that have a part each', () => {
+    assert.deepEqual(seen(tasksOf([...days('/h/u/p', 1, 2), ...days('/h/u/b', 1, 2, 5)])), ['own /h/u/p 21', 'other /h/u/b 521']);
+    assert.deepEqual(seen(tasksOf([...days('/h/u/p', 1, 2, 5), ...days('/h/u/b', 1, 2)])), ['own /h/u/p 521']);
+    assert.deepEqual(seen(tasksOf([...days('/h/u/p', 1), ...days('/h/u/p/x', 2), ...days('/h/u/b', 1, 2)])), [
+      'own /h/u/p/x 2', 'own /h/u/p 1', 'other /h/u/b 21',
+    ]);
+  });
+
+  test('of a chain of clones the longest stays, and a missing day does not count', () => {
+    const clones = [...days('/h/u/a', 1), ...days('/h/u/b', 1, 2), ...days('/h/u/c', 1, 2, 3), ...days('/h/u/d', 1, 2, 3)];
+    assert.deepEqual(seen(tasksOf(clones)), ['other /h/u/c 321']);
+    assert.deepEqual(seen(tasksOf(clones, (path) => !/[cd]\/.*-03-a/.test(path))), ['other /h/u/b 21']);
+  });
+
   test('a hidden copy does not take the place of a visible one', () => {
     const db = memoryDatabase();
-    addHandoff(db, { path: `/h/u/a${H}/2026-01-01-a.md`, contentHash: 'same' });
-    addHandoff(db, { path: `/h/u/p${H}/2026-01-01-a.md`, contentHash: 'same' });
-    const tasks = visibleTasks(db, scopeOf({ SEAMLESS_ANCESTORS: '0' }), all);
-    assert.deepEqual(tasks.map((task) => task.dir), [`/h/u/p${H}`]);
+    for (const handoff of [...days('/h/u/a', 1, 2), ...days('/h/u/p', 1)]) addHandoff(db, handoff);
+    assert.deepEqual(seen(visibleTasks(db, scopeOf({ SEAMLESS_ANCESTORS: '0' }), all)), ['own /h/u/p 1']);
   });
 
   test('without a test for existence the disk is asked', () => {
     const db = memoryDatabase();
     addHandoff(db, { path: `/h/u/p${H}/2026-01-01-a.md` });
     assert.deepEqual(visibleTasks(db, scopeOf()), []);
+  });
+});
+
+describe('visibleTasks: order', () => {
+  test('nearest group first, then the newest first across directories, ties by path', () => {
+    const paths = [
+      '/h/u/z/1:2026-01-05-n', '/h/u/a/1:2026-01-03-n', '/h/u/m/1:2026-01-04-n', '/h/u/b/1:2026-01-04-n',
+      '/h/u/p/x:2026-01-02-n', '/h/u/p:2026-01-01-n', '/h/u/p/a:2026-01-03-n', '/h/u/p/a:2026-01-01-n',
+    ].map((path) => `${path.replace(':', `${H}/`)}.md`);
+    const expected = [6, 4, 5, 7, 0, 3, 2, 1].map((i) => paths[i]);
+    for (const given of [paths, [...paths].reverse()]) {
+      assert.deepEqual(tasksOf(given.map((path) => ({ path }))).map((task) => task.files[0]?.path), expected);
+    }
+  });
+});
+
+describe('taskAt', () => {
+  const db = memoryDatabase();
+  const add = (project: string, ...days: readonly number[]) => {
+    for (const day of days) {
+      addHandoff(db, { path: `${project}${H}/2026-01-0${day}-a.md`, task: 'a', contentHash: `day${day}` });
+    }
+  };
+  add('/h/u/p', 1, 2);
+  add('/h/u/b', 1, 2);
+  addHandoff(db, { path: `/h/u/b${H}/2026-01-02-other.md` });
+  const at = (project: string, day: number, env: Environment = {}, exists: (path: string) => boolean = all) =>
+    taskAt(db, scopeOf(env), `${project}${H}/2026-01-0${day}-a.md`, exists);
+
+  test('gives the whole task of a file, a copy of another task included', () => {
+    assert.ok(!visibleTasks(db, scopeOf(), all).some((task) => task.dir.startsWith('/h/u/b') && task.name === 'a'));
+    const task = at('/h/u/b', 1);
+    assert.deepEqual([task?.group, task?.dir, task?.name], ['other', `/h/u/b${H}`, 'a']);
+    assert.deepEqual(task?.files.map((file) => file.date), ['2026-01-02', '2026-01-01']);
+    assert.deepEqual(at('/h/u/p', 2), visibleTasks(db, scopeOf(), all)[0]);
+  });
+
+  test('gives nothing for a file that is not stored, not visible or gone', () => {
+    assert.equal(at('/h/u/p', 3), undefined);
+    assert.equal(at('/h/u/b', 1, { SEAMLESS_ANCESTORS: '0' }), undefined);
+    assert.equal(at('/h/u/p', 1, { SEAMLESS_ANCESTORS: '0' })?.files.length, 2);
+    const exists = (path: string) => !path.includes('-01-01-');
+    assert.equal(at('/h/u/p', 1, {}, exists), undefined);
+    assert.equal(at('/h/u/p', 2, {}, exists)?.files.length, 1);
+    assert.equal(taskAt(db, scopeOf(), `/h/u/p${H}/2026-01-01-a.md`), undefined, 'the disk is asked');
   });
 });
 
