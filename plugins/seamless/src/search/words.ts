@@ -92,10 +92,11 @@ export function sharedWords(texts: readonly string[], asked: string): number[] {
     const insert = db.prepare('INSERT INTO line (rowid, text) VALUES (?, ?)');
     [...texts, wordsOf(asked).join(' ')].forEach((text, i) => insert.run(i, text));
     const shared = new Array<number>(texts.length).fill(0);
+    // Not ?1 twice: Node 22.16 cannot bind numbered parameters.
     const rows = db.prepare(
       `SELECT doc, count(DISTINCT term) AS count FROM word
-       WHERE term IN (SELECT term FROM word WHERE doc = ?1) AND doc < ?1 GROUP BY doc`,
-    ).all(texts.length) as unknown as { doc: number; count: number }[];
+       WHERE term IN (SELECT term FROM word WHERE doc = ?) AND doc < ? GROUP BY doc`,
+    ).all(texts.length, texts.length) as unknown as { doc: number; count: number }[];
     for (const { doc, count } of rows) shared[doc] = count;
     return shared;
   } finally {
