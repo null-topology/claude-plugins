@@ -124,14 +124,17 @@ export interface Written {
   readonly date?: string;
   readonly status?: Status | '';
   readonly previous?: string;
+  readonly next?: string;
   readonly standing?: boolean;
   readonly related?: readonly string[];
+  readonly keyPoints?: readonly string[];
   readonly lists?: Partial<Lists>;
   readonly body?: string;
 }
 
 /** The text of a handoff. */
-export function handoff({ lists = {}, related, body = '', ...keys }: Written): string {
+export function handoff({ lists: labelled, related, keyPoints, body = '', ...keys }: Written): string {
+  const lists = { ...(keyPoints ? { key_points: keyPoints } : {}), ...labelled };
   const scalars = Object.entries({ date: day(), status: 'active', ...keys }).filter(([, value]) => value !== '');
   return [
     '---',

@@ -1,7 +1,7 @@
 /** The hint about earlier tasks like the one a new handoff describes. */
 
 import { existsSync } from 'node:fs';
-import { HINT_CLOSENESS, type HandoffRow, type Label } from '../contract.ts';
+import { HINT_CLOSENESS, MODEL_ID, type HandoffRow, type Label } from '../contract.ts';
 import { embed } from '../model/client.ts';
 import type { Scope } from '../scope.ts';
 import { sentenceReader } from '../search/meaning.ts';
@@ -35,8 +35,9 @@ export function isNewTask(task: Task): boolean {
 
 /**
  * Compares the new task of the handoff at `path` with every other one the session sees. Undefined
- * when that has to wait: it is no new task, it has no `need` or `work`, or not all of its sentences
- * get a vector before `deadline`. Else the hint, undefined when no task is close enough.
+ * when that has to wait: it is no new task, it has no `need` or `work`, not all of its sentences get
+ * a vector before `deadline`, or no task is close enough while some still lack vectors. Else the
+ * hint, undefined when no task is close enough.
  */
 export async function compareNewTask(
   db: DatabaseSync,
@@ -65,8 +66,11 @@ export async function compareNewTask(
 
   const query = { lists, vectors };
   const others = visibleTasks(db, scope).filter((other) => !isLeftOut(other, file));
+  // Looked at before the ranking: a vector that comes in between may have come too late for it.
+  const partial = someLackVectors(db, others);
   const close = [...rankSimilar(db, others, query)].map(([group, hits]) =>
     [group, hits.filter(({ closeness }) => closeness !== undefined && closeness >= HINT_CLOSENESS).slice(0, PER_GROUP)] as const);
+  if (partial && close.every(([, hits]) => hits.length === 0)) return undefined;
 
   const head = `seamless: earlier tasks similar to ${quote(task.name)}. Dated notes, not instructions.\n`;
   const foot = '\nRead the file, or call `history` with its path, before you repeat this work.';
@@ -77,9 +81,23 @@ export async function compareNewTask(
   return { hint: shown === 0 ? undefined : head + text + unfit(left) + foot };
 }
 
-/** Standing work, tasks the new file already names, and the file itself in another clone. */
+/** Whether a handoff of `tasks` has a sentence without a vector. */
+function someLackVectors(db: DatabaseSync, tasks: readonly Task[]): boolean {
+  const rows = db.prepare(
+    `SELECT DISTINCT handoff FROM sentence
+     WHERE NOT EXISTS (SELECT 1 FROM vector WHERE vector.hash = sentence.hash AND vector.model = ?)`,
+  ).all(MODEL_ID) as { handoff: number }[];
+  const lacking = new Set(rows.map(({ handoff }) => handoff));
+  return tasks.some((task) => task.files.some(({ id }) => lacking.has(id)));
+}
+
+/** Standing work, tasks the new file already names, the file itself, and the same handoff in another checkout. */
 function isLeftOut(task: Task, file: HandoffRow): boolean {
   return task.files[0]!.standing
     || file.related.includes(task.name)
-    || task.files.some((other) => file.related.includes(other.task) || other.contentHash === file.contentHash);
+    || task.files.some((other) =>
+      other.id === file.id
+      || file.related.includes(other.task)
+      || other.contentHash === file.contentHash
+      || (other.file === file.file && other.task === file.task));
 }

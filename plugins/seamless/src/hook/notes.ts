@@ -93,9 +93,12 @@ export function fieldsNote(
   return `${note} ${RULES}`;
 }
 
-/** For a closed file that leaves nothing behind for similar work. */
-export function outcomeNote(file: Pick<HandoffRow, 'file' | 'status'>, sentences: readonly Sentence[]): string | undefined {
-  if (file.status !== 'done' && file.status !== 'dropped') return undefined;
+/**
+ * For a closed file that leaves nothing behind for similar work. One with a `next` was closed before:
+ * the key is added to it when its task is resumed.
+ */
+export function outcomeNote(file: Pick<HandoffRow, 'file' | 'status' | 'next'>, sentences: readonly Sentence[]): string | undefined {
+  if ((file.status !== 'done' && file.status !== 'dropped') || file.next !== '') return undefined;
   if (sentences.some(({ label }) => label === 'finding' || label === 'decision')) return undefined;
   return `seamless: ${excerpt(file.file, MAX_NAME)} is ${file.status} and has no finding and no decision. If something was found or chosen that `
     + `similar work would need, add a sentence for it. ${RULES}`;

@@ -2,11 +2,13 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { Lists } from '../../src/contract.ts';
 import { afterTool } from '../../src/hook/after-tool.ts';
-import { isRecent } from '../../src/hook/hint.ts';
+import { compareNewTask, isRecent } from '../../src/hook/hint.ts';
+import { resolveScope } from '../../src/scope.ts';
 import { catchUp } from '../../src/store/sync.ts';
 import { all, openDatabase, put } from '../store/support.ts';
 import { installPlugin } from './plugin.ts';
@@ -36,6 +38,9 @@ const fresh: Written = {
   },
 };
 const newFile = (session: Session, name = 'payments'): string => join(session.dir, `${day()}-${name}.md`);
+/** As if another process were filling: no hook adds vectors to the database. */
+const holdVectors = (session: Session): void =>
+  session.database((db) => void db.prepare("INSERT INTO lease VALUES ('vectors', 'other', ?)").run(Date.now() + 50_000));
 const named = (hint: string): string[] => [...hint.matchAll(/^- ([^,]+),/gm)].map((match) => match[1]!);
 
 describe('the hint', () => {
@@ -124,6 +129,51 @@ describe('the hint', () => {
     assert.deepEqual(session.marks(file), [0, 0, 0]);
   });
 
+  test('does not come when a file that was closed or frozen goes on, then or later', async () => {
+    const lists = { ...fresh.lists, decision: ['Use an idempotency key for each payment.'] };
+    await Promise.all((['done', 'dropped', 'frozen'] as const).map(async (status) => {
+      const session = await sessionWith({ [EARLIER]: earlier });
+      const file = newFile(session);
+      silent(await session.write(file, handoff({ ...fresh, lists, status })));
+      silent(await session.write(file, handoff({ ...fresh, lists })));
+      silent(await session.write(file, handoff({ ...fresh, lists, body: 'More.' })));
+      assert.deepEqual(session.marks(file), [1, 0, 0], status);
+    }));
+  });
+
+  test('does not come for a file that goes on while the database is locked', async () => {
+    const session = await sessionWith({ [EARLIER]: earlier });
+    const file = newFile(session);
+    put(file, handoff({ ...fresh, status: 'frozen' }));
+    session.database((db) => catchUp(db, [session.dir], Infinity));
+    const db = openDatabase(session.settings);
+    db.exec('BEGIN IMMEDIATE');
+    silent(await session.write(file, handoff(fresh)));
+    db.exec('ROLLBACK');
+    db.close();
+    silent(await session.edited(file));
+    assert.deepEqual(session.marks(file), [1, 0, 0]);
+  });
+
+  test('comes also when `previous` is a path, which names no day before', async () => {
+    const session = await sessionWith({ [EARLIER]: earlier });
+    put(join(session.dir, '../notes/before.md'), '# Notes\n');
+    assert.deepEqual(named(told(await session.write(newFile(session), handoff({ ...fresh, previous: '../notes/before.md' })))), ['refunds']);
+  });
+
+  test('leaves out the same handoff in another checkout, not one that shares only its name or its task', async () => {
+    const same = `.seamless/handoffs/${day()}-payments.md`;
+    const session = await sessionWith({
+      [`p/checkout/${same}`]: { ...fresh, body: 'Went on.' },
+      [`q/${same}`]: { ...fresh, status: 'done' },
+      [`r/${same}`]: { ...fresh, task: 'refunds' },
+      's/.seamless/handoffs/2026-03-04-payments.md': { ...fresh, date: '2026-03-04' },
+    });
+    const hint = told(await session.write(newFile(session), handoff(fresh)));
+    assert.deepEqual(named(hint).sort(), ['payments', 'refunds']);
+    assert.ok(hint.includes(`${session.home}/r/`) && hint.includes(`${session.home}/s/`), hint);
+  });
+
   test('leaves out standing work, related tasks and the file itself', async () => {
     const text: Written = { ...fresh, related: ['ledger', '2026-03-07-untitled'] };
     const session = await sessionWith({
@@ -132,7 +182,9 @@ describe('the hint', () => {
       'p/.seamless/handoffs/2026-03-06-ledger.md': { ...earlier, task: 'ledger', date: '2026-03-06' },
       'p/.seamless/handoffs/2026-03-07-untitled.md': { ...earlier, task: '', date: '2026-03-07' },
       [`p/clone/.seamless/handoffs/${day()}-payments.md`]: text,
-      [`q/.seamless/handoffs/${day()}-payments.md`]: text,
+      // Renamed there, and with a day before: no copy of the whole task.
+      [`q/.seamless/handoffs/${day()}-renamed.md`]: text,
+      'q/.seamless/handoffs/2026-03-08-payments.md': { ...fresh, date: '2026-03-08' },
     });
     assert.deepEqual(named(told(await session.write(newFile(session), handoff(text)))), ['refunds']);
   });
@@ -142,6 +194,44 @@ describe('the hint', () => {
     const file = newFile(session);
     silent(await session.write(file, handoff(fresh)));
     assert.deepEqual(session.marks(file), [1, 0, 0]);
+  });
+
+  describe('while earlier handoffs lack vectors', () => {
+    test('stays due when nothing is close enough', async () => {
+      const session = await sessionWith({ [EARLIER]: earlier });
+      holdVectors(session);
+      const file = newFile(session);
+      silent(await session.write(file, handoff(fresh)));
+      assert.deepEqual(session.marks(file), [0, 0, 0]);
+      session.database((db) => db.exec('DELETE FROM lease'));
+      assert.deepEqual(named(told(await session.edited(file))), ['refunds']);
+      assert.deepEqual(session.marks(file), [1, 0, 0]);
+      silent(await session.edited(file));
+    });
+
+    test('is done when it names a task', async () => {
+      const session = await sessionWith({ [EARLIER]: earlier });
+      silent(await session.write(newFile(session, 'unlike'), handoff({ task: 'unlike', lists: about('garden') })));
+      holdVectors(session);
+      put(join(session.dir, '2026-03-05-charges.md'), handoff({ ...fresh, task: 'charges', date: '2026-03-05' }));
+      session.database((db) => catchUp(db, [session.dir], Infinity));
+      const file = newFile(session);
+      assert.deepEqual(named(told(await session.write(file, handoff(fresh)))), ['refunds']);
+      assert.deepEqual(session.marks(file), [1, 0, 0]);
+    });
+
+    test('does not wait for one that is left out', async () => {
+      const session = await sessionWith({ [EARLIER]: { ...earlier, standing: true } });
+      holdVectors(session);
+      const file = newFile(session);
+      silent(await session.write(file, handoff(fresh)));
+      assert.deepEqual(session.marks(file), [1, 0, 0]);
+    });
+  });
+
+  test('comes with vectors that are made first when a catch-up stored both files', async () => {
+    const session = await sessionWith({ [EARLIER]: earlier, [`p/.seamless/handoffs/${day()}-payments.md`]: fresh });
+    assert.deepEqual(named(told(await session.edited(newFile(session)))), ['refunds']);
   });
 
   test('has at most three tasks of each group', async () => {
@@ -178,6 +268,29 @@ describe('the hint', () => {
     assert.ok(hint.endsWith(`\n${6 - shown} more similar tasks do not fit here.\n${FOOT}`), hint);
   });
 
+  test('uses the 3,000 characters to the last one, with room for the number of tasks left out', async () => {
+    const least = 150;
+    const longest = 300;
+    /** The hint about three tasks with nine decisions, `more` characters longer than the shortest. */
+    const hintWith = async (more: number): Promise<string> => {
+      const sizes = Array.from({ length: 9 }, (_, i) => least + Math.floor(more / 9) + (i < more % 9 ? 1 : 0));
+      assert.ok(sizes.every((size) => size <= longest), `${sizes}`);
+      const files = Object.fromEntries([1, 2, 3].map((i) => {
+        const decision = sizes.slice(i * 3 - 3, i * 3).map((size, j) => `Use way ${i}${j} `.padEnd(size, 'x'));
+        return [`p/.seamless/handoffs/2026-03-0${i}-p${i}.md`, { ...earlier, task: `p${i}`, lists: { ...about('payment'), decision } }];
+      }));
+      const session = await sessionWith(files);
+      return told(await session.write(newFile(session), handoff(fresh)));
+    };
+    const limit = 3000 - '\n99 more similar tasks do not fit here.'.length;
+    const room = limit - (await hintWith(0)).length;
+    const [full, over] = await Promise.all([hintWith(room), hintWith(room + 1)]);
+    assert.equal(full.length, limit);
+    assert.equal(named(full).length, 3);
+    assert.equal(named(over).length, 2);
+    assert.ok(over.endsWith(`\n1 more similar task does not fit here.\n${FOOT}`), over);
+  });
+
   test('comes from one of two hooks that run at once', async () => {
     for (let round = 0; round < 8; round++) {
       const session = await sessionWith({ [EARLIER]: earlier });
@@ -193,13 +306,62 @@ describe('the hint', () => {
     const session = await sessionWith({ [EARLIER]: earlier });
     // The earlier task has its vectors; then somebody else takes the lease.
     silent(await session.write(newFile(session, 'unlike'), handoff({ task: 'unlike', lists: about('garden') })));
-    session.database((db) => db.prepare("INSERT INTO lease VALUES ('vectors', 'other', ?)").run(Date.now() + 50_000));
+    holdVectors(session);
     const file = newFile(session);
     const result = await session.write(file, handoff(fresh));
     assert.deepEqual(named(told(result)), ['refunds']);
     assert.ok(result.ms < 5000);
     const missing = 'SELECT 1 FROM sentence WHERE hash NOT IN (SELECT hash FROM vector)';
     assert.ok(session.database((db) => all(db, missing)).length > 0, 'the vectors are left to the other one');
+  });
+});
+
+describe('of two hooks on different states of a file, the one with the older state says nothing', () => {
+  const waiting = (word: string): Partial<Lists> => ({ ...about('payment'), work: [`Add retries with exponential backoff for each failed payment job, then wait for ${word}.`] });
+  /** A session with a hook that has read the state `older` and waits for the vectors of its sentences. */
+  async function begun(older: Written) {
+    const session = await sessionWith({ [EARLIER]: earlier });
+    silent(await session.write(newFile(session, 'unlike'), handoff({ task: 'unlike', lists: about('garden') })));
+    holdVectors(session);
+    const model = join(session.dataDir, 'model');
+    const until = async (word: string): Promise<void> => {
+      while (!existsSync(join(model, `${word}-awaited`))) await sleep(10);
+    };
+    const file = newFile(session);
+    const first = session.write(file, handoff(older));
+    await until('first');
+    return { session, file, first, until, release: (word: string) => put(join(model, word), '') };
+  }
+
+  test('when the file goes on with an earlier task by now', async () => {
+    const { session, file, first, release } = await begun({ task: 'payments', lists: waiting('first') });
+    silent(await session.write(join(session.dir, `${day(1)}-charges.md`), handoff({ ...earlier, task: 'charges', date: day(1), status: 'frozen' })));
+    silent(await session.write(file, handoff({ ...fresh, task: 'charges', previous: `${day(1)}-charges.md` })));
+    release('first');
+    silent(await first);
+    assert.deepEqual(session.marks(file), [0, 0, 0]);
+  });
+
+  test('when it ends last', async () => {
+    const { work } = waiting('first');
+    const { session, file, first, release } = await begun({ task: 'payments', lists: { work: work! } });
+    assert.deepEqual(named(told(await session.write(file, handoff({ ...fresh, task: 'charges' })))), ['refunds']);
+    release('first');
+    silent(await first);
+    assert.deepEqual(session.marks(file), [1, 0, 0]);
+  });
+
+  test('when it ends first', async () => {
+    const { work } = waiting('first');
+    const { session, file, first, until, release } = await begun({ task: 'payments', lists: { work: work! } });
+    const second = session.write(file, handoff({ task: 'charges', lists: waiting('second') }));
+    await until('second');
+    release('first');
+    silent(await first);
+    assert.deepEqual(session.marks(file), [0, 0, 0]);
+    release('second');
+    assert.deepEqual(named(told(await second)), ['refunds']);
+    assert.deepEqual(session.marks(file), [1, 0, 0]);
   });
 });
 
@@ -243,6 +405,17 @@ describe('the notes', () => {
     silent(await session.shell(`ls ${session.dir}`));
     assert.match(told(await session.edited(recent)), /is done and has no finding/);
     silent(await session.write(newFile(session, 'b'), handoff({ status: 'done', lists: { decision: ['Use a key for each payment and no table.'] } })));
+  });
+
+  test('do not come for a file with key points and no lists, which was written before there were lists', async () => {
+    const session = new Session(plugin);
+    const file = newFile(session);
+    const old: Written = { task: 'payments', keyPoints: ['The provider keeps idempotency keys for one day.'] };
+    silent(await session.write(file, handoff(old)));
+    silent(await session.write(file, handoff({ ...old, status: 'done' })));
+    assert.deepEqual(session.marks(file), [0, 0, 0]);
+    const { subject } = about('payment');
+    assert.match(told(await session.write(file, handoff({ ...old, lists: { subject: subject! } }))), /Missing: need, work\./);
   });
 
   test('stay due when a file is stored again, and go to one of two hooks', async () => {
@@ -313,6 +486,18 @@ describe('when something breaks', () => {
     const event = { tool_name: 'Write', tool_input: { file_path: file }, cwd: session.project };
     assert.deepEqual(await afterTool(event, session.settings, Date.now() - 1), {});
     assert.deepEqual(session.marks(file), [0, 0, 0]);
+  });
+
+  test('too little time left for the comparison: it waits, also with all vectors there', async () => {
+    const session = await sessionWith({ [EARLIER]: earlier });
+    const file = newFile(session);
+    assert.notEqual(told(await session.write(file, handoff(fresh))), '');
+    const { settings } = session;
+    const db = openDatabase(settings);
+    const compare = (deadline: number) => compareNewTask(db, settings, resolveScope(settings), file, deadline);
+    assert.equal(await compare(Date.now()), undefined);
+    assert.ok((await compare(Infinity))?.hint);
+    db.close();
   });
 
   test('a file that is gone again: silence', async () => {

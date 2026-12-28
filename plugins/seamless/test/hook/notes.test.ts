@@ -9,8 +9,8 @@ const GOOD: Sentence[] = [
   { label: 'need', text: 'The payment worker loses a charge when the payment provider times out.' },
   { label: 'work', text: 'Add retries with exponential backoff to a payment worker for failed charges.' },
 ];
-const file = (more: { status?: Status | ''; ticket?: string; file?: string } = {}) =>
-  ({ file: '2026-03-04-payment-retries.md', status: 'active', ticket: '', ...more }) as const;
+const file = (more: { status?: Status | ''; ticket?: string; file?: string; next?: string } = {}) =>
+  ({ file: '2026-03-04-payment-retries.md', status: 'active', ticket: '', next: '', ...more }) as const;
 const withSentence = (text: string, label: Label = 'finding'): Sentence[] => [...GOOD, { label, text }];
 
 /** What the note says of one more sentence; undefined when there is no note. */
@@ -111,5 +111,9 @@ describe('the note on the outcome', () => {
     }
     for (const status of ['active', 'frozen', ''] as const) assert.equal(outcomeNote(file({ status }), GOOD), undefined);
     assert.ok(outcomeNote(file({ status: 'dropped', file: 'x'.repeat(250) }), [])!.length <= 600);
+  });
+
+  test('does not come for a closed day that got a `next`', () => {
+    for (const status of ['done', 'dropped'] as const) assert.equal(outcomeNote(file({ status, next: '2026-03-05-payment-retries.md' }), GOOD), undefined);
   });
 });
