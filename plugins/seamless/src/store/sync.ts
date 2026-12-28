@@ -1,9 +1,10 @@
 /** Brings the database in line with the handoff files. */
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync, statSync, type Stats } from 'node:fs';
-import { LABELS, type Lists } from '../contract.ts';
+import { lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs';
+import { LABELS, type Handoff, type Lists } from '../contract.ts';
 import { cleanPath, isWithin } from '../settings.ts';
+import { isBusy } from './directory.ts';
 import { parseHandoff, withoutNul } from './parse.ts';
 import type { DatabaseSync } from './sqlite.ts';
 import { write } from './store.ts';
@@ -23,13 +24,23 @@ const inDir = (dir: string, file: string): string => (dir === '/' ? `/${file}` :
 /** As the glob *.md in handoff-index.sh. */
 const isHandoffName = (file: string): boolean => file.endsWith('.md') && !file.startsWith('.');
 
-/** Of a regular file that is no link; undefined when there is none or it cannot be reached. */
+/** The handoff files of `dir`: regular ones, no links. Throws when it cannot be listed. */
+const handoffFiles = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && isHandoffName(entry.name))
+    .map((entry) => entry.name);
+
+const isMissing = (error: unknown): boolean =>
+  ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
+
+/** Of a regular file that is no link. Throws what keeps it from being seen. */
 function regularFile(path: string): Stats | undefined {
   try {
     const stats = lstatSync(path);
     return stats.isFile() ? stats : undefined;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isMissing(error)) return undefined;
+    throw error;
   }
 }
 
@@ -70,46 +81,58 @@ function parseFields(text: string): Map<string, SideLine> {
   return lines;
 }
 
-/** Gives the present fields.jsonl of `dir` at every call and reads it again only when it changed. */
-function fieldsReader(dir: string): () => Fields {
+/**
+ * Gives the present fields.jsonl of `dir` at every call and reads it again only when it changed;
+ * undefined when it is there and cannot be read.
+ */
+function fieldsReader(dir: string): () => Fields | undefined {
   const path = inDir(dir, 'fields.jsonl');
   let last: Fields | undefined;
   return () => {
-    const stats = regularFile(path);
-    const size = stats?.size ?? null;
-    const mtime = stats?.mtimeMs ?? null;
-    if (last?.size === size && last.mtime === mtime) return last;
-    let text = '';
     try {
-      if (stats) text = readFileSync(path, 'utf8');
-    } catch {
-      // Unreadable counts as empty.
+      const stats = regularFile(path);
+      const size = stats?.size ?? null;
+      const mtime = stats?.mtimeMs ?? null;
+      if (last?.size === size && last.mtime === mtime) return last;
+      last = { size, mtime, lines: parseFields(stats ? readFileSync(path, 'utf8') : '') };
+    } catch (error) {
+      if (!isMissing(error)) return undefined;
+      last = { size: null, mtime: null, lines: new Map() };
     }
-    last = { size, mtime, lines: parseFields(text) };
     return last;
   };
 }
 
 // --- one file -------------------------------------------------------------------------------------
 
+const hasLists = (handoff: Handoff): boolean => LABELS.some((label) => handoff.lists[label].length > 0);
+
 /**
- * Stores `file` of `dir` unless its content is already there. 'gone': no regular file that can be
- * read; 'locked': another process kept the lock. The file is read inside the transaction, so the
- * last writer stores the latest content.
+ * Stores `file` of `dir` unless its content is already there. 'gone': no such regular file;
+ * 'unreadable': it, or the fields.jsonl that has its lists, is there and cannot be read; 'locked':
+ * another process kept the lock. The file is read inside the transaction, so the last writer
+ * stores the latest content.
  */
-function store(db: DatabaseSync, dir: string, file: string, fields: () => Fields): Stored | 'gone' | 'locked' {
+function store(
+  db: DatabaseSync,
+  dir: string,
+  file: string,
+  fields: () => Fields | undefined,
+): Stored | 'gone' | 'unreadable' | 'locked' {
   const path = inDir(dir, file);
-  const result = write(db, (): Stored | 'gone' => {
-    // Taken before the content: a change in between makes the times differ at the next look.
-    const stats = regularFile(path);
-    if (!stats) return 'gone';
+  const result = write(db, (): Stored | 'gone' | 'unreadable' => {
+    let stats: Stats | undefined;
     let content: Buffer;
     try {
+      // Taken before the content: a change in between makes the times differ at the next look.
+      stats = regularFile(path);
+      if (!stats) return 'gone';
       content = readFileSync(path);
-    } catch {
-      return 'gone';
+    } catch (error) {
+      return isMissing(error) ? 'gone' : 'unreadable';
     }
-    const side = fields().lines.get(file);
+    const present = fields();
+    const side = present?.lines.get(file);
     const contentHash = sha256(content);
     const hash = sha256(`${contentHash}\n${side?.raw ?? ''}`);
     const known = db.prepare('SELECT id, hash FROM handoff WHERE path = ?').get(path) as { id: number; hash: string } | undefined;
@@ -119,6 +142,7 @@ function store(db: DatabaseSync, dir: string, file: string, fields: () => Fields
     }
 
     const handoff = parseHandoff(file, content.toString('utf8'), side?.lists);
+    if (!present && !hasLists(handoff)) return 'unreadable';
     db.prepare('INSERT INTO dir (path) VALUES (?) ON CONFLICT DO NOTHING').run(dir);
     // The id stays the same for a known path, and with it what the file has already been told.
     const { id } = db
@@ -164,7 +188,7 @@ function store(db: DatabaseSync, dir: string, file: string, fields: () => Fields
 
 /**
  * Stores the handoff at absolute `path`, which lies in a directory the caller has accepted.
- * undefined: not a handoff file, gone, or the lock was not to be had.
+ * undefined: not a handoff file, gone, unreadable, or the lock was not to be had.
  */
 export function storeFile(db: DatabaseSync, path: string): Stored | undefined {
   const clean = cleanPath(path);
@@ -188,17 +212,22 @@ function removeHandoff(db: DatabaseSync, id: number): void {
   db.prepare('DELETE FROM handoff WHERE id = ?').run(id);
 }
 
-/** Whether `dir` is there and `path`, a file in it, is certainly not. */
-function isGone(dir: string, path: string): boolean {
+/**
+ * Whether `dir` can be listed and has no handoff called `file`. By the list, not by the path: on a
+ * disk that ignores case the old spelling still leads to a file that was renamed.
+ */
+function isGone(dir: string, file: string): boolean {
   try {
-    if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
-    return !lstatSync(path, { throwIfNoEntry: false })?.isFile();
+    return !handoffFiles(dir).includes(file);
   } catch {
     return false;
   }
 }
 
-/** Removes what is stored of cleaned `directory` and everything below it; undefined when locked. */
+/**
+ * Removes what is stored of cleaned `directory` and everything below it; undefined when locked. The
+ * text is out of the file only after `compact`.
+ */
 export function forget(db: DatabaseSync, directory: string): { dirs: number; handoffs: number } | undefined {
   return write(db, () => {
     let handoffs = 0;
@@ -209,8 +238,28 @@ export function forget(db: DatabaseSync, directory: string): { dirs: number; han
       db.prepare('DELETE FROM dir WHERE path = ?').run(dir);
       handoffs += rows.length;
     }
+    db.exec('DELETE FROM vector WHERE hash NOT IN (SELECT hash FROM sentence)');
     return { dirs: dirs.length, handoffs };
   });
+}
+
+/**
+ * Takes the text of deleted rows out of the file, where SQLite leaves it in free pages and in the
+ * word indexes. False when another process kept the lock.
+ */
+export function compact(db: DatabaseSync): boolean {
+  const merged = write(db, () => {
+    for (const table of ['page', 'brief']) db.exec(`INSERT INTO ${table} (${table}) VALUES ('optimize')`);
+    return true;
+  });
+  if (!merged) return false;
+  try {
+    db.exec('VACUUM');
+    return true;
+  } catch (error) {
+    if (isBusy(error)) return false;
+    throw error;
+  }
 }
 
 // --- whole directories ----------------------------------------------------------------------------
@@ -218,6 +267,15 @@ export function forget(db: DatabaseSync, directory: string): { dirs: number; han
 /** Every handoff directory something was stored from, missing ones included. */
 export function knownDirectories(db: DatabaseSync): string[] {
   return (db.prepare('SELECT path FROM dir ORDER BY path').all() as { path: string }[]).map((row) => row.path);
+}
+
+function looksTheSame(path: string, row: { readonly size: number; readonly mtime: number }): boolean {
+  try {
+    const stats = lstatSync(path);
+    return stats.size === row.size && stats.mtimeMs === row.mtime;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -232,8 +290,7 @@ export function catchUp(db: DatabaseSync, dirs: readonly string[], deadline: num
   for (const dir of dirs) {
     let files: string[];
     try {
-      const entries = readdirSync(dir, { withFileTypes: true });
-      files = entries.filter((entry) => entry.isFile() && isHandoffName(entry.name)).map((entry) => entry.name);
+      files = handoffFiles(dir);
     } catch {
       // Missing or unreadable: its rows stay, the disk may only be unmounted.
       continue;
@@ -243,7 +300,8 @@ export function catchUp(db: DatabaseSync, dirs: readonly string[], deadline: num
     const before = db.prepare('SELECT fields_size, fields_mtime FROM dir WHERE path = ?').get(dir) as
       | { fields_size: number | null; fields_mtime: number | null }
       | undefined;
-    const fieldsChanged = (before?.fields_size ?? null) !== now.size || (before?.fields_mtime ?? null) !== now.mtime;
+    const fieldsChanged = now && ((before?.fields_size ?? null) !== now.size || (before?.fields_mtime ?? null) !== now.mtime);
+    let allRead = true;
     const rows = new Map(
       (
         db.prepare('SELECT h.id, h.file, h.size, h.mtime FROM handoff h JOIN dir d ON d.id = h.dir WHERE d.path = ?').all(dir) as {
@@ -259,26 +317,25 @@ export function catchUp(db: DatabaseSync, dirs: readonly string[], deadline: num
       if (Date.now() >= deadline) return early();
       const row = rows.get(file);
       rows.delete(file);
-      if (row && !fieldsChanged) {
-        const stats = regularFile(inDir(dir, file));
-        if (stats?.size === row.size && stats.mtimeMs === row.mtime) continue;
-      }
+      if (row && !fieldsChanged && looksTheSame(inDir(dir, file), row)) continue;
       const result = store(db, dir, file, fields);
       if (result === 'locked') return early();
-      if (result !== 'gone' && result.changed) stored++;
+      if (result === 'unreadable') allRead = false;
+      else if (result !== 'gone' && result.changed) stored++;
     }
 
     for (const { id, file } of rows.values()) {
       if (Date.now() >= deadline) return early();
       const removed = write(db, () => {
-        if (isGone(dir, inDir(dir, file))) removeHandoff(db, id);
+        if (isGone(dir, file)) removeHandoff(db, id);
         return true;
       });
       if (!removed) return early();
     }
 
-    if (fieldsChanged) {
-      // Last, so that an early end leaves the whole directory to the next catch-up.
+    if (fieldsChanged && allRead) {
+      // Last, so that an early end leaves the whole directory to the next catch-up, as does a file
+      // that could not be read.
       const noted = write(db, () => {
         db.prepare('UPDATE dir SET fields_size = ?, fields_mtime = ? WHERE path = ?').run(now.size, now.mtime, dir);
         return true;

@@ -1,11 +1,13 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addHandoff, memoryDatabase } from '../fixtures.ts';
+import { addHandoff, addVector, memoryDatabase } from '../fixtures.ts';
 import { parseHandoff } from '../../src/store/parse.ts';
-import { catchUp, forget, knownDirectories, storeFile } from '../../src/store/sync.ts';
-import { all, put, temporary } from './support.ts';
+import { DATABASE_FILE } from '../../src/store/schema.ts';
+import { catchUp, compact, forget, knownDirectories, storeFile } from '../../src/store/sync.ts';
+import { all, openDatabase, put, settingsIn, temporary } from './support.ts';
 
 const handoff = (task: string, ...sentences: string[]): string =>
   ['---', `task: ${task}`, 'status: active', 'tags: [one, two]', 'need:', ...sentences.map((s) => `  - ${s}`), '---', '', `# About ${task}`, '', `Body of ${task}.`].join('\n');
@@ -187,16 +189,129 @@ describe('catchUp', () => {
     assert.equal(catchUp(db, [dir], far).stored, 1);
     assert.deepEqual(texts(), ['Its own sentence.']);
   });
+
+  test('a file renamed in case only leaves one row, under its new name', () => {
+    const db = memoryDatabase();
+    const dir = temporary();
+    put(join(dir, 'Retries.md'), handoff('a', 'One.'));
+    catchUp(db, [dir], far);
+    renameSync(join(dir, 'Retries.md'), join(dir, 'retries.md'));
+    catchUp(db, [dir], far);
+    assert.deepEqual(files(db), ['retries.md']);
+    assert.equal(hits(db, 'page', 'one'), 1);
+  });
 });
 
-test('forget removes a directory and all below it, but not a neighbour with a longer name', () => {
-  const db = memoryDatabase();
-  const root = temporary();
-  const dirs = ['p', 'p/sub', 'p2'].map((name) => join(root, name, '.seamless/handoffs'));
-  for (const dir of dirs) put(join(dir, 'a.md'), handoff('a', 'A sentence.'));
-  catchUp(db, dirs, far);
-  assert.deepEqual(forget(db, join(root, 'p')), { dirs: 2, handoffs: 2 });
-  assert.deepEqual(knownDirectories(db), [dirs[2]]);
-  for (const table of ['handoff', 'sentence']) assert.deepEqual(all(db, `SELECT count(*) AS n FROM ${table}`), [{ n: 1 }]);
-  assert.deepEqual([hits(db, 'page', 'sentence'), hits(db, 'brief', 'sentence')], [1, 1]);
+describe('what is there but cannot be read', { skip: process.getuid?.() === 0 && 'root may read anything' }, () => {
+  const texts = (db: Parameters<typeof all>[0]): unknown[] => all(db, 'SELECT text FROM sentence ORDER BY text').map((row) => row['text']);
+  const side = (dir: string, file: string, text: string): string =>
+    put(join(dir, 'fields.jsonl'), JSON.stringify({ file, need: [text] }));
+
+  test('a fields.jsonl leaves the stored lists, and is read once it can be', () => {
+    const db = memoryDatabase();
+    const dir = temporary();
+    const old = put(join(dir, 'old.md'), '# Old\n');
+    const fields = side(dir, 'old.md', 'From the side.');
+    catchUp(db, [dir], far);
+
+    chmodSync(fields, 0);
+    writeFileSync(old, '# Old\n\nMore of it.\n');
+    put(join(dir, 'own.md'), handoff('own', 'Its own.'));
+    put(join(dir, 'late.md'), '# Late\n');
+    assert.equal(storeFile(db, old), undefined);
+    assert.deepEqual(catchUp(db, [dir], far), { complete: true, stored: 1 });
+    assert.deepEqual(texts(db), ['From the side.', 'Its own.']);
+
+    chmodSync(fields, 0o600);
+    side(dir, 'late.md', 'Late from the side.');
+    catchUp(db, [dir], far);
+    assert.deepEqual(texts(db), ['Its own.', 'Late from the side.']);
+    assert.equal(hits(db, 'page', 'more'), 1);
+  });
+
+  test('a handoff keeps its row, and the new fields.jsonl still reaches it later', () => {
+    const db = memoryDatabase();
+    const dir = temporary();
+    const paths = ['a.md', 'b.md'].map((file) => put(join(dir, file), `# ${file}\n`));
+    catchUp(db, [dir], far);
+
+    side(dir, 'a.md', 'From the side.');
+    chmodSync(paths[0]!, 0);
+    assert.deepEqual(catchUp(db, [dir], far), { complete: true, stored: 0 });
+    assert.deepEqual(files(db), ['a.md', 'b.md']);
+    assert.deepEqual(texts(db), []);
+
+    chmodSync(paths[0]!, 0o600);
+    assert.deepEqual(catchUp(db, [dir], far), { complete: true, stored: 1 });
+    assert.deepEqual(texts(db), ['From the side.']);
+  });
+});
+
+describe('forget', () => {
+  test('removes a directory and all below it, but not a neighbour with a longer name', () => {
+    const db = memoryDatabase();
+    const root = temporary();
+    const dirs = ['p', 'p/sub', 'p2'].map((name) => join(root, name, '.seamless/handoffs'));
+    for (const dir of dirs) put(join(dir, 'a.md'), handoff('a', 'A sentence.', `Only in ${dir}.`));
+    catchUp(db, dirs, far);
+    for (const text of ['A sentence.', ...dirs.map((dir) => `Only in ${dir}.`)]) addVector(db, text, [1, 2]);
+    assert.deepEqual(forget(db, join(root, 'p')), { dirs: 2, handoffs: 2 });
+    assert.deepEqual(knownDirectories(db), [dirs[2]]);
+    for (const [table, n] of [['handoff', 1], ['sentence', 2], ['vector', 2]]) {
+      assert.deepEqual(all(db, `SELECT count(*) AS n FROM ${table}`), [{ n }], String(table));
+    }
+    assert.deepEqual([hits(db, 'page', 'sentence'), hits(db, 'brief', 'sentence')], [1, 1]);
+  });
+
+  test('with compact it leaves nothing of the text in the file', () => {
+    const settings = settingsIn(temporary());
+    const root = join(settings.home, 'work');
+    // The word indexes leave out what a word shares with the one before, so its end is looked for.
+    const secret = (): string => randomBytes(12).toString('hex');
+    const gone = { few: [] as string[], rest: [] as string[] };
+    const kept: string[] = [];
+    for (let i = 0; i < 400; i++) {
+      const part = i % 20 === 7 ? 'few' : 'rest';
+      const [body, sentence, title] = [secret(), secret(), secret()] as const;
+      put(join(root, part, '.seamless/handoffs', `2026-01-02-${title}.md`), `${handoff(title, `The ${sentence} fails.`)}\n${body} ${'more text '.repeat(100)}\n`);
+      gone[part].push(body, sentence, title);
+      if (part === 'rest') kept.push(body, sentence);
+    }
+    const dirs = ['few', 'rest'].map((part) => join(root, part, '.seamless/handoffs'));
+    const db = openDatabase(settings);
+    // One by one, as sessions do: the index then has many segments.
+    for (const dir of dirs) for (const file of readdirSync(dir)) storeFile(db, join(dir, file));
+    const file = join(settings.dataDir!, DATABASE_FILE);
+    const traces = (words: readonly string[]): string[] => {
+      const bytes = readFileSync(file, 'latin1');
+      return words.filter((word) => bytes.includes(word.slice(8)));
+    };
+    // A word may lie across the border of two pages, but not many do.
+    assert.ok(traces(gone.few).length > 50);
+
+    assert.deepEqual(forget(db, join(root, 'few')), { dirs: 1, handoffs: 20 });
+    assert.equal(compact(db), true);
+    assert.deepEqual(traces([...gone.few, `12345678${dirs[0]}`]), []);
+    for (const word of kept) assert.equal(hits(db, 'page', word), 1);
+    for (const word of kept.filter((_, i) => i % 2 === 1)) assert.equal(hits(db, 'brief', word), 1);
+    assert.deepEqual(all(db, 'PRAGMA integrity_check'), [{ integrity_check: 'ok' }]);
+
+    forget(db, root);
+    assert.equal(compact(db), true);
+    assert.deepEqual(traces([...gone.rest, `12345678${root}`]), []);
+    assert.deepEqual(all(db, 'PRAGMA integrity_check'), [{ integrity_check: 'ok' }]);
+    db.close();
+    assert.deepEqual(readdirSync(settings.dataDir!).sort(), [DATABASE_FILE, 'system']);
+  });
+
+  test('compact says when another process kept the lock', () => {
+    const settings = settingsIn(temporary());
+    const [db, other] = [openDatabase(settings), openDatabase(settings)];
+    other.exec('BEGIN IMMEDIATE');
+    assert.equal(compact(db), false);
+    other.exec('COMMIT');
+    assert.equal(compact(db), true);
+    db.close();
+    other.close();
+  });
 });
