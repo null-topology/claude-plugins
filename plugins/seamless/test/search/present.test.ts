@@ -112,6 +112,84 @@ describe('renderHits', () => {
     ]);
   });
 
+  test('closeness and closest sentence are of the named file, the outcome of the newest file that has one', () => {
+    const db = memoryDatabase();
+    const day = (n: number, status: 'frozen' | 'done', lists: Record<string, Record<string, number>>) =>
+      add(db, `${OWN}/2026-01-0${n}-a.md`, lists, { task: 'a', status });
+    day(1, 'frozen', { need: { 'retry worker retry': 0.6 }, decision: { 'Use a lock table.': 0.7 } });
+    day(2, 'frozen', { need: { 'Other terms for it.': 0.9 }, decision: { 'Use a lock table.': 0.7 } });
+    day(3, 'frozen', { need: { 'Further off.': 0.3 }, finding: { 'Keys last a day.': 0.1 }, decision: { 'Use a key.': 0.2 } });
+    day(4, 'done', { need: { 'Far off.': 0.2 } });
+    // These keep the first day in front: it alone has the words.
+    for (const n of [5, 6, 7]) add(db, `${OWN}/2026-01-0${n}-c${n}.md`, { need: { [`Paint ${n}.`]: 0 } });
+    const tasks = visibleTasks(db, resolveScope(readSettings({ HOME: '/h/u' }, '/h/u/p')), () => true);
+    const [hit] = rankSimilar(db, tasks, query).get('own')!;
+    assert.deepEqual([hit?.file.date, hit?.closest?.date], ['2026-01-01', '2026-01-02']);
+    assert.deepEqual(renderHits(db, new Map([['own', [hit!]]]), query, { maxChars: 3000, closeness: true }).text.split('\n'), [
+      'own',
+      `- a, 2026-01-02, frozen, closeness 0.90: ${OWN}/2026-01-02-a.md`,
+      `  newest file, 2026-01-04, done: ${OWN}/2026-01-04-a.md`,
+      '  similar: Other terms for it.',
+      '  decided: Use a key.',
+      '  found: Keys last a day.',
+    ]);
+  });
+
+  test('the newest file is given when the best file is the newest but another one is named', () => {
+    const db = memoryDatabase();
+    add(db, `${OWN}/2026-01-01-a.md`, { need: { 'Other terms for it.': 0.9 } }, { task: 'a', status: 'frozen' });
+    add(db, `${OWN}/2026-01-02-a.md`, { need: { 'retry worker retry': 0.6 } }, { task: 'a', status: 'done' });
+    for (const n of [5, 6, 7]) add(db, `${OWN}/2026-01-0${n}-c${n}.md`, { need: { [`Paint ${n}.`]: 0 } });
+    assert.deepEqual(render(db).text.split('\n').slice(1, 4), [
+      `- a, 2026-01-01, frozen: ${OWN}/2026-01-01-a.md`,
+      `  newest file, 2026-01-02, done: ${OWN}/2026-01-02-a.md`,
+      '  similar: Other terms for it.',
+    ]);
+  });
+
+  test('without closeness the best file by words is named, and the outcome is still of the newest', () => {
+    const db = memoryDatabase();
+    addHandoff(db, { path: `${OWN}/2026-01-01-a.md`, task: 'a', lists: { need: ['retry worker retry'], decision: ['Old.'] } });
+    addHandoff(db, { path: `${OWN}/2026-01-02-a.md`, task: 'a', lists: { need: ['Else.'], decision: ['New.'] } });
+    assert.deepEqual(render(db).text.split('\n'), [
+      'own',
+      `- a, 2026-01-01, active: ${OWN}/2026-01-01-a.md`,
+      `  newest file, 2026-01-02, active: ${OWN}/2026-01-02-a.md`,
+      '  similar: retry worker retry',
+      '  decided: New.',
+    ]);
+  });
+
+  test('no sentence is quoted twice', () => {
+    const db = memoryDatabase();
+    add(db, `${OWN}/2026-01-01-a.md`, { decision: { 'Retry twice.': 0.9 } }, { task: 'a' });
+    addHandoff(db, {
+      path: `${OWN}/2026-01-02-a.md`,
+      task: 'a',
+      lists: { finding: ['Same.'], decision: ['Retry twice.', 'Same.', 'Third.', 'Third.', 'Fourth.'] },
+    });
+    const lines = render(db).text.split('\n').filter((line) => /^ {2}\w+: /.test(line));
+    assert.deepEqual(lines, ['  similar: Retry twice.', '  decided: Same.', '  decided: Third.', '  decided: Fourth.']);
+  });
+
+  test('one heading stands over each run of hits of one project', () => {
+    const db = memoryDatabase();
+    const at = (project: string, day: number, cosine: number) =>
+      add(db, `/h/u/${project}${H}/2026-01-0${day}-n${day}.md`, { need: { [`Text ${day}.`]: cosine } });
+    at('p', 8, 0.9);
+    at('p', 7, 0.8);
+    at('q', 6, 0.9);
+    at('q', 5, 0.8);
+    at('r', 4, 0.7);
+    at('q', 3, 0.6);
+    assert.deepEqual(render(db).text.split('\n').filter((line) => !line.startsWith('  ')).map((line) => line.replace(/,.*/, '')), [
+      'own', '- 2026-01-08-n8', '- 2026-01-07-n7',
+      'another project: /h/u/q', '- 2026-01-06-n6', '- 2026-01-05-n5',
+      'another project: /h/u/r', '- 2026-01-04-n4',
+      'another project: /h/u/q', '- 2026-01-03-n3',
+    ]);
+  });
+
   test('a path is neither cut nor changed', () => {
     const db = memoryDatabase();
     const dirs = [
@@ -136,11 +214,27 @@ describe('renderHits', () => {
     }
   });
 
+  test('without vectors a sentence is found by the word forms that found its file', () => {
+    const db = memoryDatabase();
+    addHandoff(db, {
+      path: `${OWN}/2026-01-01-a.md`,
+      lists: { subject: ['A billing service.'], work: ['Retry a failed charge.'], decision: ['No.', 'Queue the workers.'] },
+    });
+    // A part of the vectors is none: the mean over them would be too low, and so would the choice be.
+    addVector(db, 'A billing service.', unit(0.9));
+    const lists = { need: ['Retries of worker queues'] };
+    const lines = render(db, { lists, vectors: new Map([[lists.need[0]!, Float32Array.from(unit(1))]]) }).text.split('\n');
+    assert.deepEqual(lines.slice(2), ['  similar: Queue the workers.', '  decided: No.']);
+    assert.deepEqual(render(db, { lists: { need: ['Retries, failing'] } }).text.split('\n').slice(2), [
+      '  similar: Retry a failed charge.', '  decided: No.', '  decided: Queue the workers.',
+    ]);
+  });
+
   test('without vectors the sentences that share the most words come first', () => {
     const db = memoryDatabase();
     addHandoff(db, {
       path: `${OWN}/2026-01-01-a.md`,
-      lists: { subject: ['Nothing.'], need: ['A worker.'], work: ['Retry the worker.'], decision: ['No.', 'Retry.'] },
+      lists: { subject: ['Nothing.'], need: ['A worker for a worker for a worker.'], work: ['Retry the worker.'], decision: ['No.', 'Retry.'] },
     });
     const { text } = render(db, { lists: query.lists }, { maxChars: 3000, closeness: true });
     assert.deepEqual(text.split('\n').slice(1), [

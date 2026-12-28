@@ -1,10 +1,10 @@
 /** Hits as text for a session. What a handoff says is data here: it stays on its own line. */
 
-import { GROUPS, MODEL_ID, type Group, type HandoffRow, type Label } from '../contract.ts';
+import { GROUPS, type Group, type HandoffRow, type Label } from '../contract.ts';
 import type { DatabaseSync } from '../store/sqlite.ts';
-import { cosine, queryVectors, toVector, type Query } from './meaning.ts';
+import { cosine, queryVectors, sentenceReader, type Query, type Sentence } from './meaning.ts';
 import type { Ranked } from './rank.ts';
-import { wordsOf } from './words.ts';
+import { sharedWords } from './words.ts';
 
 const MAX_QUOTE = 300;
 
@@ -67,46 +67,49 @@ const onLine = (path: string): string => path.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bid
 const fileLine = (file: HandoffRow, ...more: string[]): string =>
   `${[quote(file.date) || 'no date', quote(file.status) || 'no status', ...more].join(', ')}: ${onLine(file.path)}`;
 
-function linesOf(db: DatabaseSync, { task, file, closeness }: Ranked, query: Query, withCloseness: boolean): string[] {
-  const named = withCloseness && closeness !== undefined ? [`closeness ${closeness.toFixed(2)}`] : [];
-  const lines = [`- ${quote(task.name)}, ${fileLine(file, ...named)}`];
+function linesOf(db: DatabaseSync, hit: Ranked, query: Query, withCloseness: boolean): string[] {
+  const { task, closeness } = hit;
+  const file = hit.closest ?? hit.file;
+  const more = withCloseness && closeness !== undefined ? [`closeness ${closeness.toFixed(2)}`] : [];
+  const lines = [`- ${quote(task.name)}, ${fileLine(file, ...more)}`];
   const newest = task.files[0]!;
   if (newest !== file) lines.push(`  newest file, ${fileLine(newest)}`);
 
-  const [closest, ...others] = nearestSentences(db, file, query);
-  const add = (word: string, text: string): void => {
-    lines.push(`  ${word}: ${quote(text)}`);
+  const said = new Set<string>();
+  const add = (word: string, texts: readonly string[], most: number): void => {
+    const fresh = [...new Set(texts.map(quote))].filter((text) => !said.has(text)).slice(0, most);
+    for (const text of fresh) {
+      said.add(text);
+      lines.push(`  ${word}: ${text}`);
+    }
   };
-  if (closest) add('similar', closest.text);
-  else if (file.summary !== '') add('summary', file.summary);
-  for (const { text } of others.filter(({ label }) => label === 'decision').slice(0, 3)) add('decided', text);
-  for (const { text } of others.filter(({ label }) => label === 'finding').slice(0, 2)) add('found', text);
+  const [closest] = nearestSentences(db, file, query);
+  if (closest) add('similar', [closest.text], 1);
+  else if (file.summary !== '') add('summary', [file.summary], 1);
+
+  // Findings and decisions are carried over from day to day and kept current, so an older file may
+  // hold one that was replaced.
+  const hasOutcome = db.prepare("SELECT 1 FROM sentence WHERE handoff = ? AND label IN ('decision', 'finding') LIMIT 1");
+  const latest = task.files.find(({ id }) => hasOutcome.get(id));
+  const outcome = latest ? nearestSentences(db, latest, query) : [];
+  const textsOf = (wanted: Label) => outcome.filter(({ label }) => label === wanted).map(({ text }) => text);
+  add('decided', textsOf('decision'), 3);
+  add('found', textsOf('finding'), 2);
   return lines;
 }
 
-interface Sentence {
-  readonly label: Label;
-  readonly text: string;
-}
-
-/** The sentences of `file`, those closest to any sentence of the query first. */
+/**
+ * The sentences of `file`, those closest to any sentence of the query first. Without vectors on
+ * either side, those that share the most words with it.
+ */
 function nearestSentences(db: DatabaseSync, file: HandoffRow, query: Query): Sentence[] {
-  const vectors = queryVectors(query);
-  const asked = new Set(wordsOf(Object.values(query.lists).flat().join('\n')));
-  const rows = db.prepare(
-    `SELECT s.label, s.text, v.value FROM sentence s LEFT JOIN vector v ON v.hash = s.hash AND v.model = ?
-     WHERE s.handoff = ? ORDER BY s.id`,
-  ).all(MODEL_ID, file.id) as unknown as (Sentence & { value: Uint8Array | null })[];
-  return rows
-    .map(({ label, text, value }) => {
-      const stored = value && toVector(value);
-      return {
-        label,
-        text,
-        closeness: stored ? Math.max(-1, ...vectors.map((vector) => cosine(vector, stored))) : -1,
-        // Tells sentences apart when there is no vector on one side or the other.
-        shared: wordsOf(text).filter((word) => asked.has(word)).length,
-      };
-    })
-    .sort((a, b) => b.closeness - a.closeness || b.shared - a.shared);
+  const { sentences, vectors } = sentenceReader(db)(file.id);
+  const asked = queryVectors(query);
+  const near = vectors.length > 0 && asked.length > 0
+    ? vectors.map((vector) => Math.max(...asked.map((other) => cosine(vector, other))))
+    : sharedWords(sentences.map(({ text }) => text), Object.values(query.lists).flat().join('\n'));
+  return sentences
+    .map((sentence, i) => ({ sentence, near: near[i]! }))
+    .sort((a, b) => b.near - a.near)
+    .map(({ sentence }) => sentence);
 }

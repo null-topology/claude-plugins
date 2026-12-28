@@ -1,8 +1,8 @@
 /** Ranks visible tasks by words and by meaning, every group by itself. */
 
-import { GROUPS, MODEL_ID, type Group, type HandoffRow } from '../contract.ts';
+import { GROUPS, type Group, type HandoffRow } from '../contract.ts';
 import type { DatabaseSync } from '../store/sqlite.ts';
-import { cosine, queryVectors, toVector, type Query } from './meaning.ts';
+import { cosine, queryVectors, sentenceReader, type Query } from './meaning.ts';
 import { byDate, type Task } from './tasks.ts';
 import { readWords, scoreWords } from './words.ts';
 
@@ -14,6 +14,8 @@ export interface Ranked {
   readonly file: HandoffRow;
   /** Of the task's closest file, from -1 to 1; undefined when nothing could be compared. */
   readonly closeness: number | undefined;
+  /** The file `closeness` is of: `file` itself or, when that is less close, another one. */
+  readonly closest: HandoffRow | undefined;
 }
 
 /** Dampens the lead of the first ranks. */
@@ -77,8 +79,8 @@ function rank(
       if (close === undefined && !scores.has(file.id)) continue;
       const task = taskOf.get(file)!;
       const hit = best.get(task);
-      if (!hit) best.set(task, { task, file, closeness: close });
-      else if (close !== undefined && close > (hit.closeness ?? -1)) best.set(task, { ...hit, closeness: close });
+      if (hit && (close === undefined || close <= (hit.closeness ?? -Infinity))) continue;
+      best.set(task, { task, file: hit?.file ?? file, closeness: close, closest: close === undefined ? undefined : file });
     }
     if (best.size > 0) ranked.set(group, [...best.values()]);
   }
@@ -95,27 +97,23 @@ const ranksOf = (files: readonly HandoffRow[], scores: Scores): Map<number, numb
   new Map(sorted(files, scores).map((file, rank) => [file.id, rank]));
 
 /**
- * For each file with vectors: the mean, over the sentences of the query, of the best cosine with
- * any sentence of the file.
+ * For each file whose sentences all have a vector: the mean, over the sentences of the query, of
+ * the best cosine with any sentence of the file.
  */
 function closenessOf(db: DatabaseSync, ids: readonly number[], vectors: readonly Float32Array[]): Map<number, number> {
   const closeness = new Map<number, number>();
   if (vectors.length === 0) return closeness;
-  const select = db.prepare(
-    'SELECT v.value FROM sentence s JOIN vector v ON v.hash = s.hash AND v.model = ? WHERE s.handoff = ?',
-  );
+  const read = sentenceReader(db);
   for (const id of ids) {
+    const stored = read(id).vectors;
+    if (stored.length === 0) continue;
     const best = new Array<number>(vectors.length).fill(-1);
-    let compared = false;
-    for (const { value } of select.all(MODEL_ID, id) as unknown as { value: Uint8Array }[]) {
-      const stored = toVector(value);
-      if (!stored) continue;
-      compared = true;
+    for (const other of stored) {
       vectors.forEach((vector, i) => {
-        best[i] = Math.max(best[i]!, cosine(vector, stored));
+        best[i] = Math.max(best[i]!, cosine(vector, other));
       });
     }
-    if (compared) closeness.set(id, best.reduce((sum, value) => sum + value, 0) / best.length);
+    closeness.set(id, best.reduce((sum, value) => sum + value, 0) / best.length);
   }
   return closeness;
 }

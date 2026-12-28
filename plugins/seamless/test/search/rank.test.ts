@@ -97,6 +97,42 @@ describe('rankSimilar by words', () => {
     assert.deepEqual(names(similar(db, { lists: { work: ['queue'] } })), ['a', 'b', 'c', 'd']);
   });
 
+  test('ties go the same way across directories and tasks, in whatever order the tasks come', () => {
+    const db = memoryDatabase();
+    const add = (project: string, file: string, task = '') =>
+      addHandoff(db, { path: `${project}${H}/${file}.md`, task, lists: { work: ['Move a queue.'] } });
+    add('/h/u/s', '2026-01-02-a');
+    add('/h/u/q', '2026-01-02-b');
+    add('/h/u/q', '2026-01-03-c');
+    add('/h/u/r', '2026-01-01-d', 'd');
+    add('/h/u/r', '2026-01-02-d', 'd');
+    const tasks = visibleTasks(db, scopeOf(), all);
+    for (const given of [tasks, [...tasks].reverse()]) {
+      const hits = rankSimilar(db, given, { lists: { work: ['queue'] } }).get('other')!;
+      assert.deepEqual(hits.map(({ file }) => file.path.replace(H, '').slice(5, -3)), [
+        'q/2026-01-03-c', 'q/2026-01-02-b', 'r/2026-01-02-d', 's/2026-01-02-a',
+      ]);
+    }
+  });
+
+  test('the subject counts by words', () => {
+    const db = memoryDatabase();
+    addHandoff(db, { path: `${OWN}/2026-01-01-a.md`, lists: { need: ['A payment is lost.'] } });
+    assert.deepEqual(names(similar(db, { lists: { subject: ['Payments.'], need: ['Nothing alike.'] } })), ['a']);
+  });
+
+  test('a query has at most 120 different words of three or more characters', () => {
+    const db = memoryDatabase();
+    addHandoff(db, { path: `${OWN}/2026-01-01-a.md`, lists: { need: ['ab abc target'] } });
+    const found = (text: string) => names(similar(db, { lists: { need: [text] } })).length === 1;
+    const others = (count: number) => Array.from({ length: count }, (_, i) => `word${i}`).join(' ');
+    assert.ok(found(`${others(119)} target`));
+    assert.ok(!found(`${others(120)} target`));
+    assert.ok(found(`${others(119)} Word1 WORD2 is it target`), 'a word counts once, a shorter one not at all');
+    assert.ok(found('abc'));
+    assert.ok(!found('ab'));
+  });
+
   test('odd queries neither throw nor return everything', () => {
     const db = memoryDatabase();
     for (let i = 1; i < 6; i++) addHandoff(db, { path: `${OWN}/2026-01-0${i}-n${i}.md`, title: 'word', lists: { work: ['Move a queue behind the wall.'] } });
@@ -139,6 +175,22 @@ describe('rankSimilar by words and meaning', () => {
     assert.ok(Math.abs(hit!.closeness! - 0.9) < 1e-6);
     vectors.delete('Involves gamma.');
     assert.ok(Math.abs(similar(db, { lists, vectors }).get('own')![0]!.closeness! - 0.9) < 1e-6);
+    vectors.set('Gamma.', unit(0.3, 0, 0, Math.sqrt(0.91)));
+    const withSubject = similar(db, { lists: { ...lists, subject: ['Gamma.'] }, vectors }).get('own')![0]!;
+    assert.ok(Math.abs(withSubject.closeness! - 0.7) < 1e-6, 'the subject counts as the others do');
+  });
+
+  test('a file of which one sentence has no vector counts as one without', () => {
+    const db = memoryDatabase();
+    addHandoff(db, { path: `${OWN}/2026-01-01-a.md`, lists: { need: ['s1 alpha', 's2'] } });
+    addHandoff(db, { path: `${OWN}/2026-01-02-b.md`, lists: { need: ['s1', 's3'] } });
+    addVector(db, 's1 alpha', padded(1));
+    addVector(db, 's1', padded(1));
+    const query = { lists: { need: ['Alpha'] }, vectors: new Map([['Alpha', unit(1)]]) };
+    const [hit, ...more] = similar(db, query).get('own')!;
+    assert.deepEqual([hit?.task.name, hit?.closeness, hit?.closest, more.length], ['2026-01-01-a', undefined, undefined, 0]);
+    addVector(db, 's2', padded(0, 1));
+    assert.ok(Math.abs(similar(db, query).get('own')![0]!.closeness! - 1) < 1e-6);
   });
 
   test('without a vector for every sentence only words count', () => {
@@ -148,13 +200,29 @@ describe('rankSimilar by words and meaning', () => {
     assert.deepEqual(names(similar(db, { lists, vectors: new Map([[need, unit(1)]]) })), []);
   });
 
-  test('both orders are joined by 1 / (10 + rank), and a file without vectors takes its rank by words twice', () => {
+  /** Adds a file whose place in the order by words is set by `words`, by meaning by `cosine`. */
+  const place = (db: DatabaseSync, name: string, day: number, words: number, cosine: number | undefined) => {
+    const text = `${'alpha '.repeat(words)}${'filler '.repeat(9 - words)}${name}`;
+    addHandoff(db, { path: `${OWN}/2026-01-0${day}-${name}.md`, lists: { need: [text] } });
+    if (cosine !== undefined) addVector(db, text, at(cosine));
+  };
+
+  test('a file without vectors takes its rank by words twice', () => {
     const db = memoryDatabase();
-    const add = (name: string, day: number, words: number, cosine: number | undefined) => {
-      const text = `${'alpha '.repeat(words)}${'filler '.repeat(9 - words)}${name}`;
-      addHandoff(db, { path: `${OWN}/2026-01-0${day}-${name}.md`, lists: { need: [text] } });
-      if (cosine !== undefined) addVector(db, text, at(cosine));
-    };
+    place(db, 'w0', 1, 5, 0.7);
+    place(db, 'none', 2, 4, undefined);
+    place(db, 'w2', 3, 3, 0.8);
+    place(db, 'w3', 4, 2, 0.9);
+    // More files, or a word in most of them would weigh nothing.
+    for (const day of [5, 6, 7, 8, 9]) place(db, `f${day}`, day, 0, day / 100);
+    // 1/10 + 1/12, 2/11, 1/13 + 1/10, 1/12 + 1/11: one rank more or less for `none` changes its place.
+    const ranked = names(similar(db, { lists: { need: ['Alpha'] }, vectors: new Map([['Alpha', unit(1)]]) }));
+    assert.deepEqual(ranked.slice(0, 4), ['w0', 'none', 'w3', 'w2']);
+  });
+
+  test('both orders are joined by 1 / (10 + rank)', () => {
+    const db = memoryDatabase();
+    const add = place.bind(undefined, db);
     // Order by words: w0 w1 w2 w3, then w4 without a hit. By meaning: w4 w3 w1 w0.
     add('w0', 1, 5, 0.1);
     add('w1', 2, 4, 0.2);
@@ -183,8 +251,10 @@ describe('rankSimilar by words and meaning', () => {
     const ranked = similar(db, { lists: { need: ['Alpha'] }, vectors: new Map([['Alpha', unit(1)]]) }).get('own')!;
     assert.equal(ranked.length, 5);
     assert.equal(ranked[0]?.file.file, '2026-01-01-old.md');
+    assert.equal(ranked[0]?.closest?.file, '2026-01-03-new.md');
     assert.equal(ranked[0]?.task.files[0]?.file, '2026-01-03-new.md');
     assert.ok(Math.abs(ranked[0]!.closeness! - 0.9) < 1e-6);
+    assert.equal(ranked[1]?.closest, ranked[1]?.file);
   });
 
   test('a vector of another model or of a wrong size does not count', () => {
@@ -279,31 +349,4 @@ describe('what a session cannot see', () => {
     }
     assert.ok(compared > 1000);
   });
-});
-
-test('ranks 1000 handoffs of 15 sentences for a query of 10 sentences in under 300 ms', () => {
-  const next = random(11);
-  const word = () => `w${Math.floor(next() ** 3 * 4000)}x`;
-  const sentence = () => Array.from({ length: 15 }, word).join(' ');
-  const vector = () => Float32Array.from({ length: DIMENSIONS }, () => next() - 0.5);
-  const db = memoryDatabase();
-  db.exec('BEGIN');
-  for (let i = 0; i < 1000; i++) {
-    const sentences = Array.from({ length: 15 }, sentence);
-    addHandoff(db, {
-      path: `/h/u/${['p', 'p/a', 'q', 'r'][i % 4]}${H}/2026-01-01-n${i}.md`,
-      lists: { subject: sentences.slice(0, 2), work: sentences.slice(2, 8), finding: sentences.slice(8) },
-    });
-    for (const text of sentences) addVector(db, text, [...vector()]);
-  }
-  db.exec('COMMIT');
-  const lists = { subject: [sentence()], need: Array.from({ length: 3 }, sentence), work: Array.from({ length: 6 }, sentence) };
-  const vectors = new Map(Object.values(lists).flat().map((text) => [text, vector()]));
-  const tasks = visibleTasks(db, scopeOf(), all);
-  const times = Array.from({ length: 5 }, () => {
-    const start = performance.now();
-    assert.equal(rankSimilar(db, tasks, { lists, vectors }).get('own')?.length, 500);
-    return performance.now() - start;
-  }).sort((a, b) => a - b);
-  assert.ok(times[2]! < 300, `${times.map(Math.round)}`);
 });

@@ -7,7 +7,7 @@
  * how long the row is, and the rest of the formula is a few sums.
  */
 
-import type { DatabaseSync } from '../store/sqlite.ts';
+import { loadSqlite, type DatabaseSync } from '../store/sqlite.ts';
 
 /** The constants of FTS5's bm25(). */
 const K1 = 1.2;
@@ -77,6 +77,30 @@ export function scoreWords({ lengths, counts }: Words, ids: readonly number[]): 
     }
   }
   return scores;
+}
+
+/**
+ * How many different words of `asked` each of `texts` has. The tables hold whole handoffs, so the
+ * texts get an index of their own, in memory and with the tokenizer of the tables: a sentence is
+ * found by the same forms of a word as its handoff.
+ */
+export function sharedWords(texts: readonly string[], asked: string): number[] {
+  const db = new (loadSqlite()!.DatabaseSync)(':memory:');
+  try {
+    db.exec(`CREATE VIRTUAL TABLE line USING fts5(text, tokenize='porter unicode61');
+      CREATE VIRTUAL TABLE word USING fts5vocab(line, instance)`);
+    const insert = db.prepare('INSERT INTO line (rowid, text) VALUES (?, ?)');
+    [...texts, wordsOf(asked).join(' ')].forEach((text, i) => insert.run(i, text));
+    const shared = new Array<number>(texts.length).fill(0);
+    const rows = db.prepare(
+      `SELECT doc, count(DISTINCT term) AS count FROM word
+       WHERE term IN (SELECT term FROM word WHERE doc = ?1) AND doc < ?1 GROUP BY doc`,
+    ).all(texts.length) as unknown as { doc: number; count: number }[];
+    for (const { doc, count } of rows) shared[doc] = count;
+    return shared;
+  } finally {
+    db.close();
+  }
 }
 
 /** The numbers of an FTS5 record, SQLite varints: 7 bits a byte, the highest first. */
