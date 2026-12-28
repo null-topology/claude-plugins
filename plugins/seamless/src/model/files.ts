@@ -1,7 +1,8 @@
 /** The files of the embedding model: where they lie, whether they are whole, the download. */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { createReadStream, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { MODEL_ID } from '../contract.ts';
@@ -156,19 +157,25 @@ async function fetchFile(file: ModelFile, target: string, signal: AbortSignal): 
   if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
   const hash = createHash('sha256');
   let size = 0;
-  await pipeline(
-    response.body,
-    async function* (chunks: AsyncIterable<Uint8Array>) {
-      for await (const chunk of chunks) {
-        size += chunk.length;
-        if (size > file.bytes) throw new Error('too large');
-        hash.update(chunk);
-        yield chunk;
-      }
-    },
-    createWriteStream(target, { flags: 'wx', mode: 0o600, flush: true }),
-    { signal },
-  );
+  // A stream that opens the file itself can do so after the pipeline has failed and the caller has cleaned up.
+  const output = await open(target, 'wx', 0o600);
+  try {
+    await pipeline(
+      response.body,
+      async function* (chunks: AsyncIterable<Uint8Array>) {
+        for await (const chunk of chunks) {
+          size += chunk.length;
+          if (size > file.bytes) throw new Error('too large');
+          hash.update(chunk);
+          yield chunk;
+        }
+      },
+      output.createWriteStream({ flush: true }),
+      { signal },
+    );
+  } finally {
+    await output.close();
+  }
   if (size !== file.bytes || hash.digest('hex') !== file.sha256) throw new Error('not the pinned file');
 }
 

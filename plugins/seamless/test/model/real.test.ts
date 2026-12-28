@@ -69,7 +69,7 @@ describe('with the real model', { skip: !DATA }, () => {
     assert.equal(await ((await import(file)) as Client).embed(settings, many, 1000), undefined);
     assert.ok(performance.now() - start < 1500);
 
-    const program = `const { embed } = await import(${JSON.stringify(file)}); await embed(${JSON.stringify(settings)}, ${JSON.stringify(many)}, 60000);`;
+    const program = `const { embed } = await import(${JSON.stringify(file)}); await embed(${JSON.stringify(settings)}, Array(5000).fill(${JSON.stringify(SENTENCES[0])}), 60000);`;
     const caller = execFile(process.execPath, ['--input-type=module', '-e', program], () => {});
     await setTimeout(1500);
     caller.kill('SIGKILL');

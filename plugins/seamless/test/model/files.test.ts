@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { pbkdf2 } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { describe, test, type TestContext } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { MODEL_ID } from '../../src/contract.ts';
 import { download, modelReady, type ModelFile } from '../../src/model/files.ts';
@@ -137,6 +139,21 @@ describe('download', () => {
     });
     assert.equal(await download(settings, files, 10_000, false), 'failed');
     assert.ok(sent < 20_000_000, `${sent} bytes`);
+    assertFailedCleanly(settings);
+  });
+
+  test('leaves no file behind when the disk is slower than the refusal', async (t) => {
+    const settings = settingsFor(scratch(t));
+    const work: Promise<unknown>[] = [];
+    const { files } = await site(t, (_, response) => {
+      // Files are opened by the same four threads, so opening one now has to wait.
+      for (let i = 0; i < 8; i++) work.push(promisify(pbkdf2)('a', 'b', 200_000, 64, 'sha512'));
+      response.end(Buffer.alloc(64_000));
+      return true;
+    });
+    assert.equal(await download(settings, files, 10_000, false), 'failed');
+    await Promise.all(work);
+    await sleep(50);
     assertFailedCleanly(settings);
   });
 
