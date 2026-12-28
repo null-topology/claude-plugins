@@ -6,7 +6,8 @@ is downloaded, and described at the end.
 ## onnxruntime-web 1.31.1
 
 In `dist/worker.js` and, as WebAssembly, in `dist/ort.wasm.br`. The WebAssembly file is taken from the
-package unchanged and compressed. Source, and the notices of the libraries compiled into it:
+package unchanged and compressed. The notices of the libraries compiled into it are in
+`THIRD-PARTY-onnxruntime.txt`, the unchanged `ThirdPartyNotices.txt` of ONNX Runtime 1.31.1. Source:
 <https://github.com/microsoft/onnxruntime>. The package names the MIT licence and carries no licence
 file; its header reads "Copyright (c) Microsoft Corporation. All rights reserved. Licensed under the MIT
 License."
