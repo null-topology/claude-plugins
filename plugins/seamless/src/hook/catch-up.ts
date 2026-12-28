@@ -4,7 +4,7 @@ import { sessionDirectories, todayGroup, type Scope } from '../scope.ts';
 import type { DatabaseSync } from '../store/sqlite.ts';
 import { catchUp, knownDirectories } from '../store/sync.ts';
 
-const LIMIT_MS = 2000;
+export const LIMIT_MS = 2000;
 
 /**
  * Compares the directories the session sees with the database, for at most two seconds. Those the
