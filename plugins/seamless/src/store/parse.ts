@@ -195,11 +195,15 @@ export function parseHandoff(file: string, content: string, side?: Partial<Lists
   const raw = withoutNul(content).split('\n');
   const lines = raw.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
   let keysEnd = 0;
+  let titleStart = 0;
   let bodyStart = 0;
   if (lines[0] === '---') {
     const fence = lines.slice(0, LAST_FENCE).indexOf('---', 1);
     keysEnd = fence > 0 ? fence : LAST_KEY_UNFENCED;
-    bodyStart = fence > 0 ? fence + 1 : LAST_KEY_UNFENCED;
+    // As in the index: the line after the last key belongs to neither part.
+    titleStart = fence > 0 ? fence + 1 : LAST_KEY_UNFENCED + 1;
+    // Without a closing fence the lines read as keys may as well be text: their words are kept.
+    bodyStart = fence > 0 ? fence + 1 : 1;
   }
   const { values, lists } = readKeys(lines.slice(1, Math.max(keysEnd, 1)));
   const value = (key: keyof typeof SCALARS): string => values.get(key) ?? '';
@@ -216,7 +220,7 @@ export function parseHandoff(file: string, content: string, side?: Partial<Lists
     previous: value('previous'),
     next: value('next'),
     standing: value('standing') === 'true',
-    title: titleOf(lines.slice(bodyStart)),
+    title: titleOf(lines.slice(titleStart)),
     summary: value('summary'),
     tags: lists.get('tags')!,
     related: lists.get('related')!,

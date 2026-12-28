@@ -84,7 +84,16 @@ describe('the front matter ends', () => {
   test('at line 40 without a fence by line 120', () => {
     assert.equal(parseHandoff(FILE, document(...keys(undefined, 40))).next, 'late.md');
     assert.equal(parseHandoff(FILE, document(...keys(121, 41))).next, '');
-    assert.match(parseHandoff(FILE, document(...keys(undefined, 41))).body, /^next: late\.md\n/);
+  });
+  test('without a fence all after the first line is body too', () => {
+    const lines = keys(undefined, 40);
+    lines[4] = '# No title here';
+    lines[60] = '# The title';
+    const handoff = parseHandoff(FILE, document(...lines));
+    assert.equal(handoff.body, document(...lines.slice(1)));
+    assert.equal(handoff.title, 'The title');
+    const short = parseHandoff(FILE, document('---', 'status: active', '', '# Ledgers', 'The worker.'));
+    assert.deepEqual([short.status, short.title, short.body], ['active', '', 'status: active\n\n# Ledgers\nThe worker.']);
   });
 });
 
@@ -147,6 +156,12 @@ test('reads every key as the index does', () => {
     contents.set(file, lines.join(pick(['\n', '\n', '\r\n'])) + pick(['', '\n']));
     writeFileSync(join(dir, file), contents.get(file)!);
   }
+  for (const at of [3, 40, 41, 42, 60]) {
+    const lines = ['---', ...Array.from({ length: 70 }, () => 'text')];
+    lines[at - 1] = `# At line ${at}`;
+    contents.set(`unfenced-${at}.md`, lines.join('\n'));
+    writeFileSync(join(dir, `unfenced-${at}.md`), lines.join('\n'));
+  }
   execFileSync('sh', [fileURLToPath(new URL('../../scripts/handoff-index.sh', import.meta.url)), dir], {
     env: { PATH: process.env['PATH'], HOME: home, CLAUDE_PROJECT_DIR: join(home, 'p') },
   });
@@ -156,7 +171,8 @@ test('reads every key as the index does', () => {
   const encodeList = (list: readonly string[]): string =>
     list.map((item) => item.replace(/[\\,\t]/g, (c) => (c === '\t' ? '\\t' : `\\${c}`))).join(',');
   const rows = readFileSync(join(dir, 'index.tsv'), 'utf8').split('\n').slice(1, -1);
-  assert.equal(rows.length, 400);
+  assert.equal(rows.length, contents.size);
+  assert.ok(contents.size >= 405);
   for (const row of rows) {
     const [date, , status, task, ticket, file, previous, next, related, started, tags, summary] = row.split('\t') as string[];
     const content = contents.get(file!)!;
