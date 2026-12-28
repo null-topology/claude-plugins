@@ -12,7 +12,7 @@ import { DATABASE_FILE } from '../../src/store/schema.ts';
 import type { DatabaseSync } from '../../src/store/sqlite.ts';
 import { openStore } from '../../src/store/store.ts';
 import { addHandoff } from '../fixtures.ts';
-import { clientWithFakeWorker, hollowModel, isAlive, scratch, settingsFor, workerLog, type Client } from './helpers.ts';
+import { clientWithFakeWorker, hollowModel, isAlive, logged, scratch, settingsFor, workerLog, type Client } from './helpers.ts';
 
 const bin = scratch({ after });
 let client: Client;
@@ -252,8 +252,7 @@ describe('fillVectors', () => {
     const db = open(settings);
     addHandoff(db, { path: '/p/.seamless/handoffs/2026-02-01-c.md', lists: { need: ['This one is unfit.'] } });
     db.close();
-    const reasons: string[] = [];
-    assert.equal(await client.fillVectors(settings, 20_000, (reason) => reasons.push(reason)), 1);
+    assert.equal(await client.fillVectors(settings, 20_000), 1);
     assertOwnVectors(settings, 40);
     assert.equal(count(settings, 'lease'), 0);
     const { texts, pids } = workerLog(model);
@@ -264,23 +263,23 @@ describe('fillVectors', () => {
     assert.equal(await client.fillVectors(settings, 20_000), undefined, 'nothing new came of it');
     assertOwnVectors(settings, 40);
     assert.equal(count(settings, 'lease'), 0);
-    assert.deepEqual(reasons, []);
+    assert.deepEqual(logged(settings), []);
   });
 
-  test('keeps the good vectors of a batch in which the worker ended, says why, and does not repeat by itself', async (t) => {
+  test('keeps the good vectors of a batch in which the worker ended, logs that, and does not repeat by itself', async (t) => {
     const settings = settingsFor(scratch(t));
     const db = open(settings);
     addHandoff(db, { path: '/p/.seamless/handoffs/2026-01-01-a.md', lists: { work: ['will crash', 'last but one', 'latest'] } });
     db.close();
     const model = hollowModel(settings);
-    const reasons: string[] = [];
-    const fill = (): Promise<number | undefined> => client.fillVectors(settings, 20_000, (reason) => reasons.push(reason));
-    assert.equal(await fill(), 1);
+    assert.equal(await client.fillVectors(settings, 20_000), 1);
     assertOwnVectors(settings, 2);
     assert.equal(count(settings, 'lease'), 0);
     assert.equal(workerLog(model).pids.length, 1);
-    assert.equal(await fill(), undefined);
-    assert.deepEqual(reasons, ['other', 'other']);
+    assert.equal(await client.fillVectors(settings, 20_000), undefined);
+    const lines = logged(settings);
+    assert.equal(lines.length, 2);
+    for (const line of lines) assert.match(line, /ended before it was done/);
   });
 
   test('is undefined without a model', async (t) => {

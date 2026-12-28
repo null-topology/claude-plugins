@@ -8,7 +8,8 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
 import type { Metafile } from 'esbuild';
-import { bundleClient, hollowModel, scratch, settingsFor, sha256, type Client } from './helpers.ts';
+import { openStore } from '../../src/store/store.ts';
+import { bundleClient, hollowModel, logged, scratch, settingsFor, sha256, type Client } from './helpers.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const dist = scratch({ after });
@@ -99,10 +100,11 @@ describe('the bundled worker', () => {
     const home = scratch(t);
     const settings = settingsFor(home);
     const model = hollowModel(settings);
+    const store = openStore(settings);
+    if (store.state === 'open') store.db.close();
     const { embed } = (await import(clientFile)) as Client;
-    const reasons: string[] = [];
-    assert.equal(await embed(settings, ['one'], 30_000, (reason) => reasons.push(reason)), undefined);
-    assert.deepEqual(reasons, ['files']);
+    assert.equal(await embed(settings, ['one'], 30_000), undefined);
+    assert.match(logged(settings).join('\n'), /^\S+ \d+ a file in model\/ is not the pinned one.*$/);
 
     // Its stdin stays open, so that it ends by itself or not at all.
     const worker = spawn(process.execPath, [join(dist, 'worker.js'), model]);

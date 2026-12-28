@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DIMENSIONS, MODEL_ID } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { note } from '../store/directory.ts';
 import { openStore, write } from '../store/store.ts';
 import { modelDirectory, modelReady, NOT_PINNED } from './files.ts';
 import { freeLease, holdLease } from './lease.ts';
@@ -17,19 +18,21 @@ const BATCH = 32;
 const PAUSE = 20;
 const LONGEST_TIMER = 2 ** 31 - 1;
 
-/** Why a worker ended by itself: `files`, a file of the model is not the pinned one; `other`, anything else. */
-export type WorkerFailure = 'files' | 'other';
+/** What the log says when a worker ended before it was done. */
+const FAILURES = {
+  files: 'a file in model/ is not the pinned one; "node cli.js model" fetches it again',
+  other: 'the worker that computes vectors ended before it was done',
+} as const;
+type WorkerFailure = keyof typeof FAILURES;
 
 /**
  * One vector of length 1 per text, in order; undefined without the model, on an error, when a text
- * has none or when `timeoutMs` ran out. `onFailure` is told when the worker ended before it was done.
- * Never throws, and leaves no process behind.
+ * has none or when `timeoutMs` ran out. Never throws, and leaves no process behind.
  */
 export async function embed(
   settings: Settings,
   texts: readonly string[],
   timeoutMs: number,
-  onFailure?: (reason: WorkerFailure) => void,
 ): Promise<Float32Array[] | undefined> {
   let worker: Worker | undefined;
   try {
@@ -37,7 +40,7 @@ export async function embed(
     if (texts.length === 0) return [];
     worker = startWorker(settings);
     const vectors = await worker.run(texts, timeoutMs);
-    if (vectors.length < texts.length && worker.failure) onFailure?.(worker.failure);
+    if (vectors.length < texts.length && worker.failure) note(settings, FAILURES[worker.failure]);
     const usable = vectors.filter((vector) => vector !== undefined);
     return usable.length === texts.length ? usable : undefined;
   } catch {
@@ -54,14 +57,9 @@ export async function embed(
  * Returns how many are still missing, above 0 only when this call stored a vector, so that a caller
  * which repeats while the answer is above 0 always ends; 0 when none is missing; undefined when it
  * could not work, got nothing done, or another process fills. With `timeoutMs` 0 or less it only
- * counts. `onFailure` is told when the worker ended before it was done. Never throws, and leaves no
- * process behind.
+ * counts. Never throws, and leaves no process behind.
  */
-export async function fillVectors(
-  settings: Settings,
-  timeoutMs: number,
-  onFailure?: (reason: WorkerFailure) => void,
-): Promise<number | undefined> {
+export async function fillVectors(settings: Settings, timeoutMs: number): Promise<number | undefined> {
   const deadline = performance.now() + timeoutMs;
   const holder = randomUUID();
   /** Texts the model could not embed, so that this call does not try them again. */
@@ -91,7 +89,7 @@ export async function fillVectors(
 
       worker ??= startWorker(settings);
       const vectors = await worker.run(turn.texts.map(({ text }) => text), deadline - performance.now());
-      if (vectors.length < turn.texts.length && worker.failure) onFailure?.(worker.failure);
+      if (vectors.length < turn.texts.length && worker.failure) note(settings, FAILURES[worker.failure]);
       done = [];
       for (const [index, vector] of vectors.entries()) {
         const { hash } = turn.texts[index]!;

@@ -143,6 +143,20 @@ function describe(error: unknown): string {
   return `${what} ${place}`;
 }
 
+/** Adds a line to the log. `text` must hold nothing of a handoff or a query. Never throws. */
+export function note(settings: Settings, text: string): void {
+  const { dataDir } = settings;
+  try {
+    if (dataDir === undefined || !isOurs(dataDir)) return;
+    const log = join(dataDir, 'seamless.log');
+    const line = `${new Date().toISOString()} ${process.pid} ${text.replace(/\s+/g, ' ').slice(0, 1000)}\n`;
+    const full = (statSync(log, { throwIfNoEntry: false })?.size ?? 0) + Buffer.byteLength(line) > LOG_LIMIT;
+    (full ? writeFileSync : appendFileSync)(log, line, { mode: 0o600 });
+  } catch {
+    // A disk that is full cannot take the log either.
+  }
+}
+
 /**
  * Logs an error met while working with the database, and marks the database when it is damaged, so
  * that no process writes to it until `rebuild`. Returns the state the memory is in. Never throws.
@@ -151,14 +165,12 @@ export function recordFailure(settings: Settings, error: unknown): Unavailable {
   const state = isDamage(error) ? 'damaged' : isBusy(error) ? 'busy' : 'failed';
   const { dataDir } = settings;
   try {
-    if (dataDir === undefined || !isOurs(dataDir)) return state;
-    if (state === 'damaged') writeFileSync(join(dataDir, DAMAGED), '', { mode: 0o600 });
-    const log = join(dataDir, 'seamless.log');
-    const line = `${new Date().toISOString()} ${process.pid} ${describe(error).replace(/\s+/g, ' ').slice(0, 1000)}\n`;
-    const full = (statSync(log, { throwIfNoEntry: false })?.size ?? 0) + Buffer.byteLength(line) > LOG_LIMIT;
-    (full ? writeFileSync : appendFileSync)(log, line, { mode: 0o600 });
+    if (state === 'damaged' && dataDir !== undefined && isOurs(dataDir)) {
+      writeFileSync(join(dataDir, DAMAGED), '', { mode: 0o600 });
+    }
   } catch {
-    // A disk that is full cannot take the log either.
+    // The next process meets the damage again.
   }
+  note(settings, describe(error));
   return state;
 }

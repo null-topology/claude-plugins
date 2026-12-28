@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { clientWithFakeWorker, hollowModel, isAlive, scratch, settingsFor, workerLog, type Client } from './helpers.ts';
+import { openStore } from '../../src/store/store.ts';
+import { clientWithFakeWorker, hollowModel, isAlive, logged, scratch, settingsFor, workerLog, type Client } from './helpers.ts';
 
 const bin = scratch({ after });
 let client: Client;
@@ -60,19 +61,24 @@ describe('embed', () => {
     assert.ok(performance.now() - start < 5000);
   });
 
-  test('tells files that are not the pinned ones from any other end of the worker, and nothing else', async (t) => {
+  test('logs why a worker ended, telling files that are not the pinned ones apart, and nothing else', async (t) => {
     const settings = settingsFor(scratch(t));
     hollowModel(settings);
-    const reasons: string[] = [];
+    const store = openStore(settings);
+    if (store.state === 'open') store.db.close();
     const embed = (text: string, timeoutMs: number): Promise<Float32Array[] | undefined> =>
-      client.embed(settings, [text], timeoutMs, (reason) => reasons.push(reason));
-    assert.equal(await embed('forged', 30_000), undefined);
-    assert.equal(await embed('crash', 30_000), undefined);
-    assert.deepEqual(reasons, ['files', 'other']);
+      client.embed(settings, [text], timeoutMs);
     assert.equal(await embed('hang', 500), undefined);
     assert.equal(await embed('unfit', 30_000), undefined, 'a text without a vector');
     assert.equal((await embed('one', 30_000))?.length, 1);
-    assert.equal(reasons.length, 2);
+    assert.deepEqual(logged(settings), []);
+    assert.equal(await embed('forged secret', 30_000), undefined);
+    assert.equal(await embed('crash secret', 30_000), undefined);
+    const lines = logged(settings);
+    assert.equal(lines.length, 2);
+    assert.match(lines[0]!, /not the pinned one/);
+    assert.match(lines[1]!, /ended before it was done/);
+    assert.doesNotMatch(lines.join(), /secret/);
   });
 
   test('starts nothing without a whole model, without time, without texts, or when off', async (t) => {
