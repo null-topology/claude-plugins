@@ -1,10 +1,61 @@
 /** The files of the embedding model: where they lie, whether they are whole, the download. */
 
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { MODEL_ID } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import type { DatabaseSync } from '../store/sqlite.ts';
+import { openStore, write } from '../store/store.ts';
+import { freeLease, holdLease, LEASE_MS } from './lease.ts';
+
+export const MODEL_FILE = 'model_quantized.onnx';
+export const TOKENIZER_FILE = 'tokenizer.json';
+
+export interface ModelFile {
+  /** Name in the model directory. */
+  readonly name: string;
+  readonly url: string;
+  readonly bytes: number;
+  readonly sha256: string;
+}
+
+const ORIGIN = 'https://huggingface.co/Xenova/gte-small/resolve/5927d1727bb12db490052a1b33265ad78058de08';
+
+const PINNED: readonly ModelFile[] = [
+  {
+    name: TOKENIZER_FILE,
+    url: `${ORIGIN}/tokenizer.json`,
+    bytes: 711_661,
+    sha256: 'da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0',
+  },
+  {
+    name: MODEL_FILE,
+    url: `${ORIGIN}/onnx/model_quantized.onnx`,
+    bytes: 34_014_426,
+    sha256: '18dec105109b6004369799ca4761fb8fb413c64172c02147bcfac186b5c5f6cb',
+  },
+];
+
+/** Milliseconds for both files together; enough for half a megabit per second. */
+const TIME_LIMIT = 10 * 60_000;
+const RETRY_AFTER = 24 * 60 * 60_000;
+/** Ending of a file that is still being written. */
+const PARTIAL = '.part';
+
+export function modelDirectory(dataDir: string): string {
+  return join(dataDir, 'model');
+}
 
 /** Whether both files are in place with the pinned sizes. */
-export function modelReady(_settings: Settings): boolean {
-  return false;
+export function modelReady(settings: Settings): boolean {
+  if (settings.off || settings.dataDir === undefined) return false;
+  const directory = modelDirectory(settings.dataDir);
+  return PINNED.every(({ name, bytes }) => {
+    const found = statSync(join(directory, name), { throwIfNoEntry: false });
+    return found !== undefined && found.isFile() && found.size === bytes;
+  });
 }
 
 export type Download = 'ready' | 'later' | 'failed';
@@ -13,6 +64,135 @@ export type Download = 'ready' | 'later' | 'failed';
  * Makes sure the model is there. `later`: another process is at it, or the last attempt failed less
  * than a day ago; `force` skips that wait. Never throws.
  */
-export async function downloadModel(_settings: Settings, _options: { readonly force?: boolean } = {}): Promise<Download> {
-  return 'failed';
+export function downloadModel(settings: Settings, options: { readonly force?: boolean } = {}): Promise<Download> {
+  return download(settings, PINNED, TIME_LIMIT, options.force === true);
+}
+
+/** `downloadModel` for any files. */
+export async function download(
+  settings: Settings,
+  files: readonly ModelFile[],
+  timeLimit: number,
+  force: boolean,
+): Promise<Download> {
+  if (settings.off || settings.dataDir === undefined) return 'failed';
+  const directory = modelDirectory(settings.dataDir);
+  const holder = randomUUID();
+  let renewal: NodeJS.Timeout | undefined;
+  try {
+    if ((await missing(directory, files)).length === 0) return 'ready';
+
+    const claim = inStore(settings, (db) => {
+      const failed = Date.now() - Number(value(db, 'model_attempt') ?? 0);
+      if (!force && failed >= 0 && failed < RETRY_AFTER) return false;
+      return holdLease(db, 'model', holder);
+    });
+    if (claim !== true) return claim === undefined ? 'failed' : 'later';
+    renewal = setInterval(() => {
+      try {
+        inStore(settings, (db) => holdLease(db, 'model', holder));
+      } catch {
+        // The next turn comes before the lease runs out.
+      }
+    }, LEASE_MS / 3);
+  } catch {
+    return 'failed';
+  }
+
+  let done = false;
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    // Whoever left these is gone: the lease is ours.
+    removePartial(directory, '');
+    // Again: another process may have finished between the first look and the lease.
+    const wanted = await missing(directory, files);
+    const signal = AbortSignal.timeout(timeLimit);
+    const partial = (file: ModelFile): string => join(directory, `${file.name}.${holder}${PARTIAL}`);
+    for (const file of wanted) await fetchFile(file, partial(file), signal);
+    for (const file of wanted) renameSync(partial(file), join(directory, file.name));
+    done = true;
+  } catch {
+    // Recorded below.
+  }
+  clearInterval(renewal);
+  try {
+    removePartial(directory, holder);
+    inStore(settings, (db) => {
+      if (done) {
+        setValue(db, 'model', MODEL_ID);
+        db.prepare("DELETE FROM meta WHERE key = 'model_attempt'").run();
+      } else {
+        setValue(db, 'model_attempt', String(Date.now()));
+      }
+      freeLease(db, 'model', holder);
+    });
+  } catch {
+    // The lease runs out by itself.
+  }
+  return done ? 'ready' : 'failed';
+}
+
+/** The files that are not in place with the right content. */
+async function missing(directory: string, files: readonly ModelFile[]): Promise<ModelFile[]> {
+  const result: ModelFile[] = [];
+  for (const file of files) if (!(await isWhole(join(directory, file.name), file))) result.push(file);
+  return result;
+}
+
+async function isWhole(path: string, file: ModelFile): Promise<boolean> {
+  try {
+    const found = statSync(path);
+    if (!found.isFile() || found.size !== file.bytes) return false;
+    const hash = createHash('sha256');
+    await pipeline(createReadStream(path), hash);
+    return hash.digest('hex') === file.sha256;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchFile(file: ModelFile, target: string, signal: AbortSignal): Promise<void> {
+  const response = await fetch(file.url, { signal });
+  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+  const hash = createHash('sha256');
+  let size = 0;
+  await pipeline(
+    response.body,
+    async function* (chunks: AsyncIterable<Uint8Array>) {
+      for await (const chunk of chunks) {
+        size += chunk.length;
+        if (size > file.bytes) throw new Error('too large');
+        hash.update(chunk);
+        yield chunk;
+      }
+    },
+    createWriteStream(target, { flags: 'wx', mode: 0o600, flush: true }),
+    { signal },
+  );
+  if (size !== file.bytes || hash.digest('hex') !== file.sha256) throw new Error('not the pinned file');
+}
+
+function removePartial(directory: string, holder: string): void {
+  for (const name of readdirSync(directory)) {
+    if (name.endsWith(`${holder}${PARTIAL}`)) rmSync(join(directory, name), { force: true });
+  }
+}
+
+/** Runs `work` in one write transaction; undefined without a database, false without the lock. */
+function inStore<T>(settings: Settings, work: (db: DatabaseSync) => T): T | false | undefined {
+  const store = openStore(settings);
+  if (store.state !== 'open') return store.state === 'busy' || store.state === 'rebuilding' ? false : undefined;
+  try {
+    return write(store.db, () => work(store.db)) ?? false;
+  } finally {
+    store.db.close();
+  }
+}
+
+function value(db: DatabaseSync, key: string): string | undefined {
+  return (db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined)?.value;
+}
+
+function setValue(db: DatabaseSync, key: string, text: string): void {
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, text);
 }
