@@ -21,8 +21,8 @@ describe('the line about unfinished tasks', () => {
   test('has every part', () => {
     const list = [...tasks(7, 'own'), ...tasks(5, 'own', old), ...tasks(3, 'above'), ...tasks(41, 'other', old), ...tasks(30, 'own', none)];
     const line = '12 here, 5 of them untouched for 14 days or more; 3 above; 41 in other projects.';
-    assert.equal(says(list), `Unfinished tasks: ${line} 30 older files here have no status.`);
-    assert.equal(says(list, false), `Unfinished tasks: at least ${line} 30 older files here have no status.`);
+    assert.equal(says(list), `Unfinished tasks: ${line} 30 tasks here have no valid status.`);
+    assert.equal(says(list, false), `Unfinished tasks: ${line} 30 tasks here have no valid status. Not all handoffs were read in time.`);
   });
 
   test('leaves out what is zero', () => {
@@ -30,13 +30,13 @@ describe('the line about unfinished tasks', () => {
     assert.equal(says([], false), undefined);
     assert.equal(says(tasks(2, 'own')), 'Unfinished tasks: 2 here.');
     assert.equal(says(tasks(2, 'above')), 'Unfinished tasks: 2 above.');
-    assert.equal(says(tasks(2, 'other'), false), 'Unfinished tasks: at least 2 in other projects.');
+    assert.equal(says(tasks(2, 'other'), false), 'Unfinished tasks: 2 in other projects. Not all handoffs were read in time.');
     assert.equal(says([...tasks(1, 'own'), ...tasks(2, 'other')]), 'Unfinished tasks: 1 here; 2 in other projects.');
-    assert.equal(says(tasks(2, 'own', none)), '2 older files here have no status.');
-    assert.equal(says(tasks(1, 'own', none), false), 'At least 1 older file here has no status.');
+    assert.equal(says(tasks(2, 'own', none)), '2 tasks here have no valid status.');
+    assert.equal(says(tasks(1, 'own', none), false), '1 task here has no valid status. Not all handoffs were read in time.');
   });
 
-  test('counts neither closed nor standing work, nor older files elsewhere, and a day more or less matters', () => {
+  test('counts neither closed nor standing work, nor tasks without a status elsewhere, and a day more or less matters', () => {
     const closed = (['done', 'dropped'] as const).flatMap((status) => tasks(1, 'own', { status }));
     assert.equal(says([...closed, ...tasks(1, 'own', { standing: true }), ...tasks(1, 'other', none), ...tasks(1, 'above', none)]), undefined);
     assert.equal(says(tasks(1, 'own', { date: '2026-03-07' })), 'Unfinished tasks: 1 here.');

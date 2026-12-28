@@ -30,19 +30,31 @@ function isRunning(pid: number): boolean {
   }
 }
 
+/** What the new file takes over from the old one; everything else comes from the handoffs. */
+interface Kept {
+  /** The handoff directories; undefined when the file is too damaged to name them. */
+  readonly dirs: readonly string[] | undefined;
+  /** Whether the user has been told about the memory. */
+  readonly announced: boolean;
+}
+
 /**
- * The handoff directories the old file knows, undefined when it is damaged. Any other error is
- * thrown, a lock included: such a file may be whole, and must not be replaced.
+ * Reads the old file as far as it is whole. Any error but damage is thrown, a lock included: such a
+ * file may be whole, and must not be replaced.
  */
-function oldDirectories(file: string): string[] | undefined {
-  if (!existsSync(file)) return [];
+function readOld(file: string): Kept {
+  if (!existsSync(file)) return { dirs: [], announced: false };
+  // Until the file says otherwise: whoever repairs a damaged one knows the memory.
+  let announced = true;
   const db = new (loadSqlite()!.DatabaseSync)(file);
   try {
     // EXCLUSIVE, so that anybody still at work keeps the file, a mere reader included.
     db.exec('PRAGMA busy_timeout=1000; BEGIN EXCLUSIVE');
-    return isEmpty(db) ? [] : knownDirectories(db);
+    if (isEmpty(db)) return { dirs: [], announced: false };
+    announced = db.prepare("SELECT 1 FROM meta WHERE key = 'announced'").get() !== undefined;
+    return { dirs: knownDirectories(db), announced };
   } catch (error) {
-    if (isDamage(error)) return undefined;
+    if (isDamage(error)) return { dirs: undefined, announced };
     throw error;
   } finally {
     db.close();
@@ -76,7 +88,7 @@ export async function rebuild(settings: Settings, waitMs: number): Promise<Rebui
     if (opened.state !== 'open') return opened;
     const { db } = opened;
     let stored: number;
-    let dirs: string[] | undefined;
+    let dirs: Kept['dirs'];
     try {
       await sleep(waitMs);
       // Two that took over the same mark: the later one goes on.
@@ -84,10 +96,10 @@ export async function rebuild(settings: Settings, waitMs: number): Promise<Rebui
         holding = false;
         return { state: 'rebuilding' };
       }
-      dirs = oldDirectories(file);
+      const old = readOld(file);
+      dirs = old.dirs;
       write(db, () => {
-        // Whoever rebuilds knows the memory: no session has to introduce it.
-        db.exec("INSERT INTO meta VALUES ('announced', '1')");
+        if (old.announced) db.exec("INSERT INTO meta VALUES ('announced', '1')");
         // Missing directories too: a later catch-up fills them when their disk is back.
         dirs?.forEach((dir) => db.prepare('INSERT INTO dir (path) VALUES (?)').run(dir));
       });

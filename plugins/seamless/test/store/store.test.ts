@@ -311,8 +311,54 @@ describe('rebuild', () => {
     const db = openDatabase(settings);
     assert.deepEqual(knownDirectories(db), dirs);
     assert.deepEqual(all(db, 'SELECT path FROM handoff'), [{ path: join(dirs[0]!, 'x.md') }]);
-    assert.deepEqual(all(db, 'SELECT * FROM meta'), [{ key: 'announced', value: '1' }]);
     db.close();
+  });
+
+  describe('keeps the mark of the introduction', () => {
+    const ANNOUNCED = [{ key: 'announced', value: '1' }];
+    const announce = (settings: Settings): void => {
+      const db = openDatabase(settings);
+      db.prepare("INSERT INTO meta VALUES ('announced', '1')").run();
+      db.close();
+    };
+    const rebuilt = async (settings: Settings): Promise<unknown[]> => {
+      assert.equal((await rebuild(settings, 0)).state, 'done');
+      const db = openDatabase(settings);
+      const meta = all(db, 'SELECT * FROM meta');
+      db.close();
+      return meta;
+    };
+
+    test('as it was in the old file, or none without one', async () => {
+      const { settings, file } = filled();
+      assert.deepEqual(await rebuilt(settings), []);
+      announce(settings);
+      assert.deepEqual(await rebuilt(settings), ANNOUNCED);
+      rmSync(file);
+      assert.deepEqual(await rebuilt(settings), []);
+      writeFileSync(file, '');
+      assert.deepEqual(await rebuilt(settings), []);
+    });
+
+    test('also when only another part of the old file is damaged', async () => {
+      for (const before of [false, true]) {
+        const { settings, file } = filled();
+        if (before) announce(settings);
+        const db = openDatabase(settings);
+        const [page] = all(db, "SELECT rootpage, page_size FROM sqlite_schema, pragma_page_size WHERE name = 'dir'") as { rootpage: number; page_size: number }[];
+        db.close();
+        const bytes = readFileSync(file);
+        bytes.fill(0xa5, (page!.rootpage - 1) * page!.page_size, page!.rootpage * page!.page_size);
+        writeFileSync(file, bytes);
+        assert.deepEqual(await rebuilt(settings), before ? ANNOUNCED : [], `announced before: ${before}`);
+      }
+    });
+
+    test('and sets it when the old file is too damaged to tell', async () => {
+      const { settings, file } = filled();
+      damage(file);
+      assert.deepEqual(await rebuilt(settings), ANNOUNCED);
+    });
   });
 
   test('leaves a file alone that somebody still has open for work', async () => {

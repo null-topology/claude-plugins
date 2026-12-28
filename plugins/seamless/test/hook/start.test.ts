@@ -7,7 +7,7 @@ import { LIMIT_MS } from '../../src/hook/catch-up.ts';
 import { sessionStart } from '../../src/hook/session-start.ts';
 import { rebuild } from '../../src/store/rebuild.ts';
 import { catchUp } from '../../src/store/sync.ts';
-import { put } from '../store/support.ts';
+import { openDatabase, put } from '../store/support.ts';
 import { installPlugin } from './plugin.ts';
 import { about, addWorker, day, FIRST_START, handoff, Session, silent, started, told } from './session.ts';
 
@@ -36,12 +36,13 @@ describe('the first start', () => {
     assert.deepEqual(firsts.sort(), [false, true]);
   });
 
-  test('is not announced again after a rebuild, whether or not it was before', async () => {
+  test('is announced after a rebuild only when it was not before', async () => {
     for (const before of [true, false]) {
       const session = new Session(plugin);
       silent(await session.write(join(session.dir, 'a.md')));
       if (before) assert.equal(started(await session.start()).first, true);
       assert.equal((await rebuild(session.settings, 0)).state, 'done');
+      assert.equal(started(await session.start()).first, !before);
       silent(await session.start());
     }
   });
@@ -66,28 +67,46 @@ describe('the count', () => {
     put(join(session.dir, `${day(13)}-b.md`), handoff({ date: day(13), status: 'frozen' }));
     put(join(session.dir, '2026-01-02-c.md'), '# An older one\n');
     put(join(session.home, '.seamless/handoffs/not-seen.md'), handoff({}));
-    const line = 'Unfinished tasks: 2 here, 1 of them untouched for 14 days or more. 1 older file here has no status.';
+    const line = 'Unfinished tasks: 2 here, 1 of them untouched for 14 days or more. 1 task here has no valid status.';
     const result = await session.start();
     assert.equal(JSON.parse(result.out).systemMessage, `${FIRST_START}\n${line}`);
     assert.deepEqual(started(result), { first: true, user: line, session: line });
     assert.deepEqual(started(await session.start('clear')), { first: false, user: line, session: line });
   });
 
-  test('says "at least" when the catch-up ran out of time', async () => {
-    const session = new Session(plugin);
-    put(join(session.dir, 'a.md'), handoff({}));
-    session.database((db) => catchUp(db, [session.dir], Infinity));
-    // A clock that goes on by a tenth of the limit whenever it is looked at.
-    for (let i = 10; i < 40; i++) put(join(session.dir, `z${i}.md`), handoff({ status: 'done' }));
+  /** What a start says while each look at the clock takes it `step` milliseconds further. */
+  async function startWithClock(session: Session, step: number) {
     const original = Date.now;
     let now = original();
-    Date.now = () => (now += LIMIT_MS / 10);
+    Date.now = () => (now += step);
     try {
-      const { context } = await sessionStart({ source: 'startup' }, session.settings, now + 20_000);
-      assert.equal(context, 'Unfinished tasks: at least 1 here.');
+      return await sessionStart({ source: 'startup' }, session.settings, now + 20_000);
     } finally {
       Date.now = original;
     }
+  }
+
+  test('says so when the catch-up ran out of time', async () => {
+    const session = new Session(plugin);
+    put(join(session.dir, 'a.md'), handoff({}));
+    session.database((db) => catchUp(db, [session.dir], Infinity));
+    for (let i = 10; i < 40; i++) put(join(session.dir, `z${i}.md`), handoff({ status: 'done' }));
+    const { context } = await startWithClock(session, LIMIT_MS / 10);
+    assert.equal(context, 'Unfinished tasks: 1 here. Not all handoffs were read in time.');
+  });
+
+  test('waits for the next start when the catch-up meets a lock', async () => {
+    const session = new Session(plugin);
+    put(join(session.dir, 'a.md'), handoff({}));
+    session.database((db) => catchUp(db, [session.dir], Infinity));
+    put(join(session.dir, 'b.md'), handoff({ task: 'b' }));
+    const db = openDatabase(session.settings);
+    db.exec('BEGIN IMMEDIATE');
+    // The clock stands still, so that the time cannot be up.
+    assert.deepEqual(await startWithClock(session, 0), {});
+    db.exec('ROLLBACK');
+    db.close();
+    assert.deepEqual(started(await session.start()), { first: true, user: 'Unfinished tasks: 2 here.', session: 'Unfinished tasks: 2 here.' });
   });
 });
 
@@ -163,8 +182,8 @@ describe('what a session does not see changes neither hint nor count', () => {
         const { count, hint } = await texts(world(all, env), near.own[0]!);
 
         const parts = [`${near.own.length} here`, ...(above.length ? [`${above.length} above`] : []), ...(other.length ? [`${other.length} in other projects`] : [])];
-        const older = near.own.length === 1 ? '1 older file here has' : `${near.own.length} older files here have`;
-        assert.equal(count, `Unfinished tasks: ${parts.join('; ')}. ${older} no status.`, what);
+        const unclear = near.own.length === 1 ? '1 task here has' : `${near.own.length} tasks here have`;
+        assert.equal(count, `Unfinished tasks: ${parts.join('; ')}. ${unclear} no valid status.`, what);
 
         const group = (places: readonly Place[], heading: (place: Place) => string): void => {
           const shown = places.filter((place) => hint.includes(`\n- ${place}, `));

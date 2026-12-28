@@ -7,8 +7,8 @@ import { daysUntouched, hasNoStatus, isUnfinished, type Task } from '../search/t
 const UNTOUCHED = 14;
 
 /**
- * Counts the visible `tasks`; undefined when there is nothing to name. `complete` is false when
- * handoffs may be missing in the database.
+ * Counts the visible `tasks`; undefined when there is nothing to name. `complete` is false when the
+ * database may be behind the files.
  */
 export function unfinishedLine(tasks: readonly Task[], complete: boolean, today = new Date()): string | undefined {
   const open = tasks.filter(isUnfinished);
@@ -20,12 +20,12 @@ export function unfinishedLine(tasks: readonly Task[], complete: boolean, today 
     [count('other'), 'in other projects'],
   ].flatMap(([number, where]) => (number === 0 ? [] : [`${number} ${where}`]));
 
-  const older = tasks.filter((task) => task.group === 'own' && hasNoStatus(task)).length;
+  const unknown = tasks.filter((task) => task.group === 'own' && hasNoStatus(task)).length;
   const sentences = [
-    ...(parts.length > 0 ? [`Unfinished tasks: ${complete ? '' : 'at least '}${parts.join('; ')}.`] : []),
-    ...(older > 0
-      ? [`${complete || parts.length > 0 ? '' : 'At least '}${older} older ${older === 1 ? 'file here has' : 'files here have'} no status.`]
-      : []),
+    ...(parts.length > 0 ? [`Unfinished tasks: ${parts.join('; ')}.`] : []),
+    ...(unknown > 0 ? [`${unknown} ${unknown === 1 ? 'task here has' : 'tasks here have'} no valid status.`] : []),
   ];
-  return sentences.length > 0 ? sentences.join(' ') : undefined;
+  if (sentences.length === 0) return undefined;
+  // No "at least": a task that is counted may be closed in a file that was not read.
+  return [...sentences, ...(complete ? [] : ['Not all handoffs were read in time.'])].join(' ');
 }
