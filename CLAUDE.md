@@ -19,7 +19,9 @@ installed by strangers, so the rules below are about shipping something others c
 - A plugin must behave sensibly on a machine that is not the author's: macOS and Linux, a missing
   optional dependency, an empty project, a directory that has never seen a session.
 - Read only what belongs to the current project. A hook must never surface data from another
-  project's transcripts or directories.
+  project's transcripts or directories. *Exception: a plugin whose documented purpose is a search
+  across projects. Each item names the project it comes from, a documented setting limits a session
+  to its own project, and transcripts stay excluded.*
 
 ## Skills
 
@@ -45,7 +47,9 @@ installed by strangers, so the rules below are about shipping something others c
   hook for plugins; the first session start is where a missing tool gets noticed.
 - Exit `0` silently when there is nothing to say. A hook must never break a session.
 - Address scripts through `${CLAUDE_PLUGIN_ROOT}`; persistent state goes under
-  `${CLAUDE_PLUGIN_DATA}` with a fallback when the placeholder is not expanded.
+  `${CLAUDE_PLUGIN_DATA}` with a fallback when the placeholder is not expanded. *Exception: state
+  that all installations of the plugin on one system share by design; the README names its place and
+  how to remove it.*
 - Set a `timeout` on every hook entry and stay well below it.
 - Before committing a hook change, run the script by hand with a stdin JSON that mimics the
   event (`source`, `reason`, `transcript_path`, `cwd`, ...) for every branch it has: the happy

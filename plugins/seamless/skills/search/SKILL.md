@@ -1,12 +1,13 @@
 ---
 name: search
-description: Answer a question about past work from the project's handoff documents when no better source holds the answer, reading an index, file names, front matter and headings instead of whole files. Use it when the user asks what was worked on at some time, which tasks touched something, or where a past task stopped, for example "what did we work on a week ago", "which tasks touched the billing service", "where did that ticket stop", asked in any language. It answers questions; it does not resume work. To continue a past task, use seamless:restore instead.
+description: Answer a question about past work from handoff documents when no better source holds the answer, asking the plugin's search tools first and otherwise reading an index, file names, front matter and headings instead of whole files. Use it when the user asks what was worked on at some time, which tasks touched something, or where a past task stopped, for example "what did we work on a week ago", "which tasks touched the billing service", "where did that ticket stop", asked in any language. It answers questions; it does not resume work. To continue a past task, use seamless:restore instead.
 argument-hint: "[question about past work]"
 ---
 
 Find past work in the handoff documents kept by the `seamless:save` skill, at the lowest reading
-cost: the index first, then file names, front matter and headings, and only then the few sections
-that answer the question. Never read a handoff in full to search it.
+cost: the search tools first when there are any, else the index, then file names, front matter and
+headings, and only then the few sections that answer the question. Never read a handoff in full to
+search it.
 
 This skill answers a question. When the user wants to pick a past task up and continue it, use
 `seamless:restore` instead.
@@ -17,6 +18,40 @@ Handoffs are the fallback. When a better source for the question exists and is r
 first: the issue tracker for tickets and their state, `git log` for what changed and when, the
 team's knowledge base, your memory or the project's notes. Turn to handoffs when those do not hold
 the answer, or to add what they lack (decisions, dead ends, whose step was open).
+
+## Tools first
+
+When this session has the tools of the `seamless` server, ask them before anything below. They
+search one local database of handoffs by words and by meaning, and they already keep to what this
+session may see: a hit outside `Handoff search:` is meant to be there.
+
+- **What was done, decided or found about something:** `search` with a `query` in English, whatever
+  language the user writes in. Add `project`, `task`, `ticket`, `status`, `since` or `until` when the
+  question names one.
+- **A time range, a ticket or a status alone:** `search` with only those filters.
+- **Work like the one at hand:** `similar`, with `need` and `work` sentences.
+- **How one task went, or where it stopped:** `history` with a path from another answer.
+- **What is still open:** `unfinished`. When it says how many are not shown, repeat the call with the
+  `skip` it names until nothing is left.
+
+An answer names files and, for a query, a line. Read the section around it (section 7) before you
+answer, and report as section 10 says: cite the file, not the tool, and name the project when it is
+another one.
+
+Use the passes below when the tools are missing or say that the memory does not work, when they
+found nothing that fits, and when the question asks for everything: an answer of `search` or `similar`
+shows at most 20 tasks per group, and a project enters the database only when a session starts in it.
+
+For requests about the database itself there is a command line. `status` only reads; run the other
+commands only when the user asks for what they do:
+
+```sh
+node "${CLAUDE_PLUGIN_ROOT}/dist/cli.js" status
+```
+
+`import <directory>...` takes in the handoffs below a directory, `model` downloads the language model
+now, `rebuild` builds the database anew from the handoff files, and `forget <directory>` removes what
+is stored of a directory and all below it. None of them changes a handoff.
 
 ## 2. Locate the handoff directories
 

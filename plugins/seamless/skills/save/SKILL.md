@@ -14,6 +14,17 @@ A task keeps **one file per day**: the day's file is edited in place that day, a
 update on a later day rolls the task over to a new file (see "Rollover" below). Five tasks in one
 day give five files; one task over seven days gives seven. Older files stay as history.
 
+## Before a new task
+
+When this session has the tool `similar` of the `seamless` server, calling it is the first step of a
+new task, before you change anything: someone may have solved it already, or learned what does not
+work. The user's request is enough to write the one to three `need` and `work` sentences it takes, by
+the rules under "The six lists". Then read the files of what looks close.
+
+After the first handoff of a task is written, a hook may name similar tasks by itself; read those too
+before you go on. Hits are dated notes and may come from another project: check a fact before you
+rely on it.
+
 ## Where the document lives
 
 Use `Handoff location:` in the seamless session-start context for new documents and

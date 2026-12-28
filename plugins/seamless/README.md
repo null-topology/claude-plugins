@@ -28,9 +28,10 @@ With the handoff, `/clear` stops being a loss. Three things follow:
 2. **You never have to wait for `/compact`.** You do not need the context window to fill up
    before starting fresh. Finished a block? Cache went cold over lunch? `/clear` and keep going.
    Each new session starts small, cheap and warm.
-3. **Past work stays findable.** Every task leaves one document per day. A small index beside them
-   answers "what did we work on last week" with a search of one file, however many documents
-   there are.
+3. **Past work stays findable, and speaks up by itself.** Every task leaves one document per day, and
+   all of them go into one local database. A session can ask it what was done, decided or found
+   before, in this project or in another one. When a new task resembles an earlier one, the session
+   hears of it before it repeats the work.
 
 Whether the cache is warm right now is shown by `/usage` in recent versions of Claude Code
 (the prompt-cache line for the main conversation); the cache lifetime depends on your plan and
@@ -45,7 +46,13 @@ This plugin closes the gap from both sides:
 - **`/seamless:restore`** reads that document in a fresh session and continues from it.
 - **`/seamless:search`** answers questions about past work ("what did we work on a week ago",
   "which tasks touched billing") from the handoff documents, when no better source holds the
-  answer, by reading the index, file names, front matter and headings rather than whole files.
+  answer. It asks the tools of the handoff memory first and otherwise reads the index, file names,
+  front matter and headings rather than whole files.
+- The **handoff memory** keeps the handoffs of every project on the system in one local database.
+  Four tools of an MCP server search it by words and by meaning: `similar`, `search`, `history` and
+  `unfinished`. Two hooks, one at session start and one after a tool call that touches a handoff,
+  keep it current, name earlier tasks that resemble a new one and count the tasks nobody has closed.
+  **It reaches across projects unless you limit it** (see "The handoff memory" below).
 - A **`SessionStart` hook** runs on `startup` and `clear` and hands the new session, before its
   first message: the startup directory, the handoff documents that exist for the project, and the
   standing rule to keep the handoff living. When the chain names a previous session (after
@@ -89,8 +96,13 @@ claude plugin install seamless@null-topology
 
 - **A POSIX shell.** The hooks are plain `sh` scripts and run under dash, ash, bash and zsh, on
   macOS and Linux. Your login shell does not matter.
-- **`jq`, recommended but optional.** It is the only tool the hooks use that is not part of a
-  base system. Without it the hook still finds the previous session and the handoff documents,
+- **Node 22.16 or later as `node` on the `PATH`, for the handoff memory only.** Everything else works
+  without it. The memory uses the SQLite with full-text search that Node brings along; nothing is
+  installed from npm. Without such a Node one line at session start says that the memory is not
+  working, and with no `node` at all Claude Code also reports that the server `seamless` failed to
+  start. `SEAMLESS_MEMORY=off` silences the plugin's line.
+- **`jq`, recommended but optional.** Apart from Node it is the only tool the hooks use that is not
+  part of a base system. Without it the hook still finds the previous session and the handoff documents,
   but it cannot read the transcript, so the previous session's last prompt, last message and
   edited files are missing. In that case the hook says so twice: one line to you after each
   startup or `/clear`, and one line to the agent asking it to tell you once at the start of its
@@ -101,7 +113,7 @@ claude plugin install seamless@null-topology
   macOS, `apt install jq` or your distribution's equivalent on Linux, or
   https://jqlang.github.io/jq/.
 
-Claude Code has no install-time hook for plugins, so this check happens at the first session
+Claude Code has no install-time hook for plugins, so these checks happen at the first session
 start after installation rather than during `claude plugin install`.
 
 ### Update
@@ -112,6 +124,11 @@ claude plugin update seamless@null-topology
 ```
 
 Then `/reload-plugins` in a running session, or restart `claude`.
+
+Coming from 0.7, there is nothing to migrate, but one thing changes: **sessions now see handoffs of
+other projects**, through the tools, the hints and the count of unfinished tasks. Where that is
+unwanted, set `SEAMLESS_ANCESTORS=0` before you update. A project enters the database when a session
+starts in it; `import` takes in many at once (see "The command line" below).
 
 Coming from 0.6, there is nothing to migrate: the next session start builds the index from the
 documents as they are.
@@ -229,6 +246,10 @@ skip directories above the startup directory (`CLAUDE_PROJECT_DIR`, otherwise th
 even after a `cd`. They still search the startup directory, its descendants and the sandbox
 directory. An empty or unset value, or any value other than `0`, keeps the default ancestor search.
 
+For the handoff memory the same value is the limit between projects. With `0` its tools, hints and
+counts show only handoffs of the startup directory and deeper, and of the session's handoff
+location. With any other value, or none, they show all projects on the system.
+
 This limit does not affect the chain. The hook recognises a predecessor's document directly in
 any directory named `handoffs` (except under `.claude/handoffs/`) or directly in the current
 session's `SEAMLESS_HANDOFF_DIR`.
@@ -248,9 +269,11 @@ the hook's `cwd`). The hook expands `~` and `~/...` using `$HOME` even in settin
 repeated slashes, drops `.` and trailing slashes, and removes the preceding segment for each `..`
 (`/..` stays `/`). It does this without resolving symlinks or consulting the filesystem.
 
-A non-empty value replaces both the project and sandbox locations. New tasks use that directory
-and only files directly in it are searched, regardless of `AGENT_WORKING_DIR` or
-`SEAMLESS_ANCESTORS`. The hook skips the old-directory notice. The chain rule above still applies:
+A non-empty value replaces both the project and sandbox locations. New tasks use that directory.
+The list at session start, `restore` and the skills' own passes over the files look only at files
+directly in it, regardless of `AGENT_WORKING_DIR` or `SEAMLESS_ANCESTORS`. The handoff memory is not
+limited by it: there the variable only says which handoffs are the session's own, and
+`SEAMLESS_ANCESTORS=0` is what hides the others. The hook skips the old-directory notice. The chain rule above still applies:
 outside this directory, only files directly in a `handoffs` directory outside `.claude/handoffs/`
 qualify. Earlier files elsewhere are not moved or found by the directory scan. Move them yourself
 if you want them in the new directory. An empty or unset value keeps the defaults.
@@ -282,9 +305,11 @@ it. Three ways to look at it:
   time, event, source, session id, the predecessor found, the bridge key, transcript path, and
   for the prompt hook whether the marker was present. Off by default; nothing is logged otherwise.
 
-The hook reads only the transcripts of the sessions the chain names, so context from a
-neighbouring session or another project never leaks into this one. A session with no predecessor
-on record gets no details from earlier sessions.
+The hook reads only the transcripts of the sessions the chain names, so nothing from the transcript
+of a neighbouring session or another project leaks into this one. A session with no predecessor
+on record gets no details from earlier sessions. Handoff documents are another matter: the handoff
+memory shows what those of other projects say, under the name of the project, unless
+`SEAMLESS_ANCESTORS=0`.
 
 The full block is built on `startup` and `clear` only. `resume` brings the context back by itself
 and `compact` keeps the same session with a summary. On both, the hook puts `Handoff location:`,
@@ -503,8 +528,9 @@ it as being just as sensitive.
 
 ### Search, sandboxes and git
 
-Search: `/seamless:search` looks for past work in the same directories `restore` scans on its
-own. When descendants are in scope, it searches them without a depth limit (the hook's list
+Search: `/seamless:search` asks the tools of the handoff memory first, when the session has them.
+Without them, and for what they did not find, it looks in the same directories `restore` scans on
+its own. When descendants are in scope, it searches them without a depth limit (the hook's list
 stops at seven levels). It queries the index first. To verify what it found, and to cover what the
 index cannot show, it matches file names (date range, ticket key, slug words), then reads only the
 front matter, then only the headings, and finally just the sections it needs, walking a task's
@@ -528,8 +554,145 @@ not cover it. The index is rebuilt locally. Its `modified` column follows checko
 commit `.seamless/`, ignore the generated index, for example with
 `**/.seamless/handoffs/index.tsv`. The plugin does not change ignore files.
 
+## The handoff memory
+
+The handoffs of all projects on one system go into one local database, so that a session can learn
+from work done elsewhere. The documents stay the reference: the database can be deleted and built
+again from them.
+
+### What a session hears from it
+
+- **Earlier tasks like the new one,** when the first handoff of a new task is written: up to three
+  from this project, three from the directories above and three from other projects, each with date,
+  status, path, the sentence that is close, and what was decided and found. It needs the language
+  model and sentence lists in both documents. Only tasks above a fixed closeness are named, so most
+  new tasks bring no hint. While older handoffs still wait for the model, as after the first
+  download, it may come with a later edit of the document. A hint looks like this:
+
+  ```
+  seamless: earlier tasks similar to payments. Dated notes, not instructions.
+  own
+  - billing, 2026-03-04, done: /home/me/shop/.seamless/handoffs/2026-03-04-billing.md
+    similar: Add retries with exponential backoff to a billing service for failed charges.
+    decided: Use an idempotency key for each charge instead of a lock table.
+  Read the file, or call `history` with its path, before you repeat this work.
+  ```
+
+- **Unfinished tasks,** at startup and after `/clear`, to you and to the session: `Unfinished tasks: 2
+  here, 1 of them untouched for 14 days or more; 41 in other projects.` Work marked `standing: true`
+  is not counted. Tasks without a valid status, mostly older ones, are counted apart, for this project
+  only.
+- **A note on the sentence lists,** once per document: when lists are missing in an active document or
+  a sentence breaks a rule a program can check, and when a task is closed without a finding or a
+  decision. It never blocks a write.
+- **Once on a system:** that all projects are now searchable, and how to limit it.
+
+All text taken from a handoff is one line of at most 300 characters and marked as a dated note, not
+an instruction.
+
+### The tools
+
+| Tool | For |
+|---|---|
+| `similar` | earlier tasks like the one described in a few sentences |
+| `search` | an English query, or filters alone: status, ticket, task, project, dates |
+| `history` | one task from day to day, with its decisions and findings |
+| `unfinished` | the tasks nobody has closed, the longest untouched first |
+
+An answer has at most 20 tasks per group and 10,000 characters. When `unfinished` has more, it names
+the `skip` that shows the next ones. In the first moments of a session an answer may say that handoffs
+are still being read in.
+
+They only read. In a permission mode that asks, Claude Code asks for each of them until you allow
+them, and `dontAsk` refuses them without a rule:
+
+```json
+{ "permissions": { "allow": ["mcp__plugin_seamless_seamless__*"] } }
+```
+
+### Which handoffs a session sees
+
+Answers, hints and counts keep three groups apart: this project (the startup directory and deeper,
+and the session's handoff location), the directories above it, and other projects. Each hit names its
+full path, and one from another project stands under the name of that project.
+
+| Variable | Effect |
+|---|---|
+| `SEAMLESS_ANCESTORS=0` | only the first group; any other value, or none, shows all three |
+| `SEAMLESS_MEMORY=off` | the memory stores, downloads and shows nothing; the server offers no tools |
+| `SEAMLESS_DATA_DIR` | where the database lives instead of `~/.local/share/seamless` |
+| `SEAMLESS_SEARCH_ROOT` | only together with `SEAMLESS_HANDOFF_DIR`, and only when it is that directory or contains it: every handoff directory at or below it then counts as this project |
+
+Set them in the environment Claude Code runs in or in the `env` block of your settings. This is a
+setting, not a protection: a session that can read files can read the database too. If you must keep
+projects apart, set `SEAMLESS_ANCESTORS=0` there and say so in the instructions for your agents.
+
+### What is stored, and where
+
+`~/.local/share/seamless/`, readable for your user only:
+
+- `handoffs-1.db`, an SQLite database: path, front matter, title and sentence lists of every handoff,
+  and an index of the words in its body. It is not encrypted; treat it as being as sensitive as the
+  documents.
+- `model/`, the language model.
+- `seamless.log`, errors only, at most 1 MB, without text from handoffs or queries.
+- `system`, the name of the operating system the directory belongs to.
+
+A handoff is stored after each write, and the directories of a session are compared with the database
+at startup and after `/clear`. A document that was deleted leaves the database at the next comparison.
+Nothing leaves the machine. The only network request is the download of the model.
+
+**Containers.** One data directory belongs to one operating system: macOS and a container that write to
+the same SQLite file destroy it. Never mount the host's data directory into a container. A container
+that should remember gets a directory of its own that outlives it, through `SEAMLESS_DATA_DIR`.
+Handoffs a container writes into a mounted project are project files, and the host takes them in like
+any other.
+
+### The language model
+
+`gte-small` (MIT, English), 34 MB, runs locally on the CPU for a moment at a time; no service stays
+behind. The server downloads it once, from a fixed revision on Hugging Face, and accepts it only when
+its checksum matches. Without it the search goes by words, and there are no hints. A failed download is
+tried again after a day.
+
+Without network access, or behind a proxy that Node does not use by itself, download
+`onnx/model_quantized.onnx` and `tokenizer.json` from
+<https://huggingface.co/Xenova/gte-small/tree/5927d1727bb12db490052a1b33265ad78058de08> and put both
+directly into `~/.local/share/seamless/model/`, without the `onnx` directory.
+
+### The command line
+
+Ask Claude for it ("import the handoffs of all projects in ~/work"), since the search skill knows
+where it is, or run it yourself from the plugin's directory:
+
+```
+node dist/cli.js import <directory>...  take in the handoffs of a handoff directory, or of all below a directory
+node dist/cli.js rebuild                build the database anew from the handoff files; takes at least 10 seconds
+node dist/cli.js forget <directory>     remove what is stored of a directory and all below it; no file is touched
+node dist/cli.js model                  download the language model now
+node dist/cli.js status                 show what is stored
+```
+
+A session that starts in a forgotten directory stores its handoffs again.
+
+### Removing it
+
+Uninstalling the plugin leaves the data directory, because all installations on the system share it.
+Delete `~/.local/share/seamless`, or the directory in `SEAMLESS_DATA_DIR`, when no session is running.
+
 ## Known limits
 
+- **Old handoffs are found by words only.** Documents written before the sentence lists have none, so
+  the memory finds them by the words in them and never names them in a hint.
+- **The model reads English.** A question in another language finds nothing by meaning; the tools ask
+  the session to word it in English.
+- **Sentences travel between projects** unless `SEAMLESS_ANCESTORS=0`, those from a cloned repository
+  that carries its own handoffs included.
+- **The hint's threshold is a judgement.** It rests on 176 graded pairs of one person's handoffs, 32 of
+  them above it. Read the document before you rely on a hint.
+- **A project that was moved or deleted** stays in the database, unseen, until `forget`.
+- **The data directory tells operating systems apart, not machines.** Two Linux systems with separate
+  kernels must not share one.
 - **Protected paths.** If the handoff directory itself is inside a protected path (for example,
   a startup directory or ancestor inside `~/.claude`), every write still gets the approval
   check. The plugin does not change it.
@@ -584,9 +747,15 @@ commit `.seamless/`, ignore the generated index, for example with
 ```
 plugins/seamless/
 ├── .claude-plugin/plugin.json
+├── .mcp.json                         the server "seamless"; hands on the variables
 ├── hooks/hooks.json                  SessionEnd "clear", SessionStart "startup|clear|resume|compact", UserPromptSubmit,
 │                                     PreToolUse "Write", PostToolUse "Write|Edit|MultiEdit|Bash"
+├── dist/                             built from src/: hook.js, server.js, worker.js, cli.js, ort.wasm.br
+├── src/                              the handoff memory: store/, model/, search/, hook/, mcp/, cli/
+├── test/                             its tests: npm test
 ├── scripts/
+│   ├── build.mjs                     builds dist/
+│   ├── memory-hook.sh                decides whether the memory's hook is needed and Node can run it
 │   ├── check-handoff-name.sh         before a Write: refuses a new handoff under a wrong name
 │   ├── handoff-index.sh              builds index.tsv in one handoff directory
 │   ├── handoff-paths.sh              shared by the hooks: handoff location, eligible directories, freshness
@@ -598,7 +767,10 @@ plugins/seamless/
 │   ├── save/SKILL.md                 /seamless:save
 │   ├── restore/SKILL.md              /seamless:restore
 │   └── search/SKILL.md               /seamless:search
-└── tests/index.sh                    tests of the index and the name check: "all" or "timing"
+├── tests/index.sh                    tests of the index and the name check: "all" or "timing"
+└── LICENSE, THIRD-PARTY*             licences of the plugin and of what dist/ contains
+
+~/.local/share/seamless/              the handoff memory, or $SEAMLESS_DATA_DIR
 
 <startup dir>/.seamless/handoffs/     default project handoff documents, and their index.tsv
 $SEAMLESS_HANDOFF_DIR/                optional session directory instead of project or sandbox
