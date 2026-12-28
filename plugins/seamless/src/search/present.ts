@@ -8,13 +8,17 @@ import { wordsOf } from './words.ts';
 
 const MAX_QUOTE = 300;
 
-/** One line without control, formatting and bidirectional characters. */
-const oneLine = (text: string): string =>
-  text.replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/[\p{Cf}\p{Cs}]/gu, '').trim();
-
-/** Text from a handoff as one line of at most 300 characters. */
+/**
+ * Text from a handoff as one line of at most 300 characters, without control, formatting and
+ * bidirectional characters. A `<` that starts a tag is replaced: the text is put inside a frame of
+ * tags, which it must not be able to close.
+ */
 export function quote(text: string): string {
-  const line = oneLine(text);
+  const line = text
+    .replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
+    .replace(/[\p{Cf}\p{Cs}]/gu, '')
+    .replace(/<(?= ?\/|\p{L})/gu, '‹')
+    .trim();
   if (line.length <= MAX_QUOTE) return line;
   // The cut may leave the first half of a character that takes two units.
   return `${line.slice(0, MAX_QUOTE - 1).replace(/\p{Cs}$/u, '')}…`;
@@ -52,11 +56,16 @@ export function renderHits(
 }
 
 /** The directory a session would start in, for a handoff directory at its usual place. */
-const projectOf = (dir: string): string => oneLine(dir.replace(/\/\.seamless\/handoffs$/, '') || '/');
+const projectOf = (dir: string): string => onLine(dir.replace(/\/\.seamless\/handoffs$/, '') || '/');
 
-/** A path is not cut, since a part of it opens nothing. */
+/**
+ * A path as it is, since a changed one opens nothing. Only what would break the line or change the
+ * order in which it is read is replaced.
+ */
+const onLine = (path: string): string => path.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, '\ufffd');
+
 const fileLine = (file: HandoffRow, ...more: string[]): string =>
-  `${[quote(file.date) || 'no date', quote(file.status) || 'no status', ...more].join(', ')}: ${oneLine(file.path)}`;
+  `${[quote(file.date) || 'no date', quote(file.status) || 'no status', ...more].join(', ')}: ${onLine(file.path)}`;
 
 function linesOf(db: DatabaseSync, { task, file, closeness }: Ranked, query: Query, withCloseness: boolean): string[] {
   const named = withCloseness && closeness !== undefined ? [`closeness ${closeness.toFixed(2)}`] : [];
