@@ -335,6 +335,27 @@ EOF
     "$work/rows" > "$work/rows.next"
   mv "$work/rows.next" "$work/rows"
   golden "closing fence on line 40" "$D"
+
+  # The sentence lists come last and may carry the block past line 40; every key above them counts.
+  new_project grammar-lists
+  lists=$(awk 'BEGIN {
+    n = split("subject need work setting finding decision", label, " ")
+    for (i = 1; i <= n; i++) {
+      print label[i] ":"
+      for (j = 1; j <= 8; j++) print "  - Sentence " j " of " label[i] ": a # b, status: active."
+    }
+  }')
+  printf -- '---\ntask: refund-retries\ndate: 2026-12-15\nstatus: dropped\nstanding: true\nprevious: 2026-12-14-refund-retries.md\nnext: 2026-12-16-refund-retries.md\nsummary: Dropped: the provider retries\ntags: [refunds]\n%s\n---\n# Heading\n' \
+    "$lists" | doc "$D" 2026-12-15-refund-retries.md
+  printf -- '---\ndate: 2026-12-14\nstatus: done\n%s\n---\n# Heading after the lists\n' \
+    "$lists" | doc "$D" 2026-12-14-no-summary.md
+  that "lists reach past line 40" [ "$(awk 'NR > 1 && $0 == "---" { print NR; exit }' "$D/2026-12-14-no-summary.md")" -gt 40 ]
+  {
+    row 2026-12-15 2026-12-16 dropped refund-retries '' 2026-12-15-refund-retries.md 2026-12-14-refund-retries.md \
+      2026-12-16-refund-retries.md '' '' refunds 'Dropped: the provider retries'
+    row 2026-12-14 2026-12-16 'done' '' '' 2026-12-14-no-summary.md '' '' '' '' '' 'Heading after the lists'
+  } > "$work/rows"
+  golden "sentence lists" "$D"
 }
 
 test_values() {

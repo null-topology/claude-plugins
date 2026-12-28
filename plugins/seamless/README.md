@@ -388,12 +388,22 @@ task: payment-retries
 ticket: ABC-123
 date: 2026-09-16
 started: 2026-09-14
-status: active            # active | frozen | done
+status: active            # active | frozen | done | dropped
 previous: 2026-09-15-ABC-123-payment-retries.md
 summary: Retry failed payments with backoff; worker merged, alerting still open
-key_points:               # optional
-  - alerting on exhausted retries still open
 related: [retry-metrics, queue-drain]   # optional, other task slugs
+subject:                  # six lists of sentences on the kind of work, after every other key
+  - A payment worker that charges customers for the orders they place.
+need:
+  - The payment worker loses a charge when the payment provider times out.
+work:
+  - Add retries with exponential backoff to a payment worker for failed charges.
+setting:
+  - Involves Go, a message queue and a third-party payment API.
+finding:
+  - A payment provider can complete a charge even when its response times out.
+decision:
+  - Use an idempotency key for each charge instead of a lock table.
 ---
 # Retry failed payments with exponential backoff in the payments worker
 ## Current state
@@ -410,9 +420,14 @@ related: [retry-metrics, queue-drain]   # optional, other task slugs
 `task` is a stable slug shared by the task's daily files, `date` equals the filename date,
 `started` is the task's first day, `previous` and `next` link the daily files, `summary` is one
 line of at most 1,000 characters on what the task is and where it stands, the most important
-first; `key_points` (a short list of facts worth seeing without opening the body), `related`
-(slugs of other tasks in the same directory that this one informs, depends on or blocks), `repos`
-and `tags` are optional. Empty sections are left out;
+first; `related` (slugs of other tasks in the same directory that this one informs, depends on or
+blocks), `repos`, `tags` and `standing: true` (work that never ends, such as an operations log) are
+optional. The six lists hold short English sentences on the kind of work: what it is about
+(`subject`), what was wrong (`need`), what is done (`work`), with which technologies (`setting`),
+what was learned (`finding`) and what was chosen (`decision`). They let a later task find a similar
+earlier one, so they carry no dates, ticket keys or progress; an empty list is left out. They come
+after all other keys, which stay within the first 39 lines; the block ends by line 120. Files
+written before the lists may have `key_points` instead. Empty sections are left out;
 sub-topics go in H3. The point is cheap reading later: a session can filter handoffs by front
 matter and find its way through a large one by its headings alone. The skills read headings with
 an `awk` command that skips the front matter and fenced code blocks, so YAML and shell comments
@@ -428,9 +443,10 @@ with the state carried forward and compacted, and from then on edits only that o
 file already exists, it edits that one instead. Freezing comes first on purpose: the hook lists a
 session's handoffs latest touch first, so the new file comes first; a reader who lands on a
 frozen file anyway follows its `next`. `restore` follows `next` from a frozen file to the active
-one. A finished task gets `status: done`. When a done task resumes the same day, the done file
-goes back to `active`; on a later day it gets a `next` and a new file continues it, so `restore`
-checks for such a file before calling a task finished. Documents written before the contract are
+one. A finished task gets `status: done`, one that is given up or replaced `status: dropped`. When
+such a task resumes the same day, its file goes back to `active`; on a later day it gets a `next`
+and a new file continues it, so `restore` checks for such a file before calling a task finished.
+Documents written before the contract are
 not converted; when one rolls over, it receives only the two freeze keys and the new file follows
 the contract.
 
@@ -528,7 +544,7 @@ commit `.seamless/`, ignore the generated index, for example with
   filename is the reference. The warning is given (by the hook, `restore` and `search`) only for a
   file whose front matter has `status: active` and a `date`, when the two disagree by more than
   two days: such a file covers one day. A file without front matter spans its creation date to
-  its mtime, and a frozen or done file is normally edited after the day it covers, so a gap is
+  its mtime, and a frozen or closed file is normally edited after the day it covers, so a gap is
   expected for those.
 - **Only Write/Edit/NotebookEdit calls count as edits** when the hook lists what a previous session
   edited and which handoffs it kept. Files changed through shell commands are not listed there. The

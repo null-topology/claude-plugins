@@ -7,17 +7,19 @@ Read the handoff document left by the previous session and continue from it, ins
 the user to explain what was going on.
 
 Handoffs follow the contract of the `seamless:save` skill: YAML front matter (`task`, `ticket`,
-`date`, `started`, `status`, `previous`, `next`, `summary`, optionally `related`, `key_points`,
-...), one H1 stating the task, fixed H2 sections. A task keeps one file per day; an older day's
-file is `status: frozen` and names the next one in `next`. Files written before the contract have
-no front matter.
+`date`, `started`, `status`, `previous`, `next`, `summary`, optionally `related` and others, and
+last the lists `subject`, `need`, `work`, `setting`, `finding` and `decision`, or `key_points` in
+older files), one H1 stating the task, fixed H2 sections. A task keeps one file per day; an older
+day's file is `status: frozen` and names the next one in `next`. A task that has ended is `done`,
+or `dropped` when it was given up or replaced. Files written before the contract have no front
+matter.
 
 Two read-only commands describe a file without reading its body. The front matter (CRLF line
 endings tolerated; stops at the closing `---`, at the first line when there is no front matter,
-and after 40 lines when the closing `---` is missing):
+and after 120 lines when the closing `---` is missing):
 
 ```sh
-awk '{sub(/\r$/,"")} NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit} NR>40{exit} NR>1' <file>
+awk '{sub(/\r$/,"")} NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit} NR>120{exit} NR>1' <file>
 ```
 
 The headings with their line numbers, skipping the front matter (whose YAML comments also start
@@ -31,7 +33,7 @@ plain regexes, so it runs the same in macOS awk and mawk:
 awk '
 { sub(/\r$/, "") }
 NR == 1 && $0 == "---" { fm = 1; next }
-fm { if ($0 == "---" || NR > 40) fm = 0; next }
+fm { if ($0 == "---" || NR > 120) fm = 0; next }
 {
   s = $0; i = 0
   while (i < 3 && substr(s, 1, 1) == " ") { s = substr(s, 2); i++ }
@@ -142,15 +144,15 @@ disagree by more than two days on a file whose front matter has `status: active`
 say so: such a file covers one day, and `git checkout`, `clone` and `rsync` reset mtimes, so an
 old document can look fresh. Do not raise it for any other file. A file without front matter was
 written before 0.5.0 and spans its creation date (the filename date) to its last modification, so
-a later mtime is expected; a `status: frozen` or `done` file is normally edited (the freeze, a
-correction of `next`) days after the date it covers.
+a later mtime is expected; a `status: frozen`, `done` or `dropped` file is normally edited (the
+freeze, a correction of `next`) days after the date it covers.
 
 ## 2. Choose one
 
 - **The chain names a document** — read it; the questions below do not arise.
 - **The user named the work** — match what they named against all the candidates, not only the
-  newest per directory: their `task`, `ticket`, `summary` or `key_points`, or the filename and H1
-  of a file without front matter. Read the one that matches.
+  newest per directory: their `task`, `ticket`, `summary`, lists or `key_points`, or the filename
+  and H1 of a file without front matter. Read the one that matches.
 - **Otherwise** — do not pick by mtime or by depth, not even when only one directory has
   handoffs: the newest file there may belong to a session still running next to this one, and
   any heuristic eventually picks wrong silently. Offer, with path, filename date, mtime, `status`
@@ -165,7 +167,7 @@ correction of `next`) days after the date it covers.
     by one: give their count and the newest three by filename date, and offer the rest on
     request.
 
-  Leave out the other frozen files and the done files.
+  Leave out the other frozen files and the done and dropped files.
 - A document that another handoff explicitly supersedes is not a candidate.
 
 ## 3. Follow `next` to the active file
@@ -176,12 +178,12 @@ which one you landed on. If `next` is missing or names a file that does not exis
 directory for a later file of the same `task` (or the same ticket key and slug); if there is none,
 say so and continue from the frozen file — the next update rolls the task over to a new file.
 
-A file with `status: done` is not always the end of the task: the work may have resumed on a
-later day in a new file. Before reporting it as finished, read the front matter of the other
-files in its directory and look for a later file with the same `task`, or one whose `previous`
-names this file (follow its `next` first when it has one). If there is one, land on it, as for a
-frozen file, and say so. Only when there is none, report the task as finished and confirm with
-the user before continuing work on it.
+A file with `status: done` or `dropped` is not always the end of the task: the work may have
+resumed on a later day in a new file. Before reporting it as finished or dropped, read the front
+matter of the other files in its directory and look for a later file with the same `task`, or one
+whose `previous` names this file (follow its `next` first when it has one). If there is one, land
+on it, as for a frozen file, and say so. Only when there is none, report the task as finished or
+dropped, and confirm with the user before continuing work on it.
 
 ## 4. Read and continue
 

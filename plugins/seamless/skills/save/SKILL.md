@@ -105,15 +105,24 @@ task: payment-retries
 ticket: ABC-123                   # when there is one
 date: 2026-09-16                  # the day this file covers; equals the filename date
 started: 2026-09-14               # first day of the task
-status: active                    # active | frozen | done
+status: active                    # active | frozen | done | dropped
 previous: 2026-09-15-ABC-123-payment-retries.md   # previous day's file; absent on day one
 summary: Retry failed payments with backoff; worker merged, alerting still open
-key_points:                       # optional: a few facts worth seeing without opening the body
-  - worker retries with exponential backoff, capped at 5 minutes
-  - alerting on exhausted retries still open
 repos: [services/payments]        # optional: paths or URLs of the perimeter
 tags: [payments, worker]          # optional
 related: [retry-metrics, queue-drain]  # optional, other task slugs
+subject:                          # the six lists come last, after every other key
+  - A payment worker that charges customers for the orders they place.
+need:
+  - The payment worker loses a charge when the payment provider times out.
+work:
+  - Add retries with exponential backoff to a payment worker for failed charges.
+setting:
+  - Involves Go, a message queue and a third-party payment API.
+finding:
+  - A payment provider can complete a charge even when its response times out.
+decision:
+  - Use an idempotency key for each charge instead of a lock table.
 ---
 ```
 
@@ -127,14 +136,43 @@ related: [retry-metrics, queue-drain]  # optional, other task slugs
   indented YAML list. Add a link only when the connection is established; do not infer one from
   shared words. Omit the key when there are none. Use each slug once, never this task, a path or a
   daily filename. Keep relevant links on rollover; do not edit another task to add a backlink.
-  `previous` and `next` still name days of this task only. Keep the closing `---` within the first
-  39 lines, so a later freeze can add `next`.
-- `key_points` is optional: a short YAML list of the facts a reader filtering by front matter
-  should see (decisions, results, what is still open). Keep it to a few items and keep it current.
+  `previous` and `next` still name days of this task only.
 - `previous` and `next` hold file names in the same directory, not paths. `next` names the
-  following day's file and is added only when the file is frozen, or when a done task resumes on
-  a later day (see "Rollover").
-- Set `status: done` when the task is finished; a done file is not rolled over again.
+  following day's file and is added only when the file is frozen, or when a done or dropped task
+  resumes on a later day (see "Rollover"). Write it right after `previous`, never below the lists.
+- Set `status: done` when the task is finished, and `status: dropped` when it is given up or
+  replaced before that; say why under `## Decisions`. Neither is rolled over again.
+- `standing: true` marks work that never ends, such as a daily operations log. Omit it otherwise.
+- The six lists `subject`, `need`, `work`, `setting`, `finding` and `decision` describe the kind of
+  work, so that a later task can find this one; see "The six lists". They come last.
+- Keep every key above the lists within the first 39 lines, with room for a later `next`: some
+  readers stop at line 40. Close the block with `---` by line 120.
+
+**The six lists** hold sentences, one per item:
+
+| Label | Sentences | Question it answers | Form |
+|---|---|---|---|
+| `subject` | 1 to 2 | What is worked on, and what is it for? | `<general name of the thing> that <what it does>.` |
+| `need` | 1 to 4 | What was wrong, missing or unknown before the work? | `<who or what> <cannot / fails to / needs> <what>, when <situation>.` |
+| `work` | 1 to 8 | What is done to the thing? | `<Verb> <what> <in, for or between what>.` |
+| `setting` | 1 to 3 | With which technologies and environment? | `Involves <technology>, <technology> and <environment>.` |
+| `finding` | 0 to 8 | What was learned that similar work would need? | one fact or cause |
+| `decision` | 0 to 8 | What was chosen, and instead of what or why? | one choice; dropped and refused options too |
+
+- Start a `work` sentence with Add, Fix, Investigate, Compare, Review, Design, Move, Remove,
+  Release, Configure, Document or Operate.
+- Write 10 to 20 words in English, in the present tense, whatever the language of the body.
+- Make each sentence understandable alone: it names its thing and has no "it", "this" or "the fix"
+  that points elsewhere.
+- Say one thing per sentence, the general word first; a local name may follow in parentheses.
+- Leave out dates, versions, ticket keys, people, paths, counts and progress words. `summary` says
+  where the task stands; the lists do not.
+- Write one sentence for each separate thing and none to fill a list. Leave out an empty label.
+- Add a `finding` or a `decision` in the update that records it in the body, and correct a sentence
+  that is no longer true.
+
+Files with a `key_points` list were written before the six lists. Leave it there; the task's next
+new file has the lists instead.
 
 **One H1**, right after the front matter: the whole task in one line, so that the heading alone
 says what the document is about.
@@ -164,12 +202,13 @@ already rolled the task over today, edit that file and create no other. Otherwis
 first update of the day to a task whose latest file has a `date` before today:
 
 1. **Freeze the old file first.** Edit its front matter: `status: frozen` and
-   `next: <new file name>`. Change nothing else in it.
+   `next: <new file name>`, above the lists. Change nothing else in it.
 2. **Then write the new file** `<today>-[<TICKET>-]<slug>.md` in the same directory as the old
    file, with the full contract: the same `task`, `ticket` and `started`, `date` set to today,
    `status: active`, `previous` naming the old file. Carry the current state forward and compact
    it: what is still true, still open and still planned moves over; resolved history stays in the
-   old file, reachable through `previous`.
+   old file, reachable through `previous`. Carry the six lists over whole and keep them current:
+   they describe the task, not the day.
 3. **From then on edit only the new file** that day.
 
 The order matters. The session-start hook lists the handoffs a session kept, latest touch first,
@@ -179,14 +218,14 @@ the next session would land on it and have to follow its `next` to reach the new
 can land on a frozen file in other ways too (an older list, a search, a link), and always
 follows `next` from it, which is why `status: frozen` and `next` are written in the same edit.
 
-Never edit a frozen file again, except to correct its `next`. A task that is `done` does not roll
-over. If the work resumes:
+Never edit a frozen file again, except to correct its `next`. A task that is `done` or `dropped`
+does not roll over. If the work resumes:
 
-- **The done file is dated today:** set it back to `status: active` and keep editing it. Its
+- **The closed file is dated today:** set it back to `status: active` and keep editing it. Its
   name is the name of today's file for the task, so a new file would overwrite it.
-- **The done file is from an earlier day:** proceed as for a rollover. First edit the done file's
-  front matter to add `next: <new file name>`, as for a frozen file, and change nothing else; then
-  write today's file with `status: active` and `previous` naming the done file.
+- **The closed file is from an earlier day:** proceed as for a rollover. First edit its front
+  matter to add `next: <new file name>`, as for a frozen file, and change nothing else, `status`
+  included; then write today's file with `status: active` and `previous` naming the closed file.
 
 **Files without front matter** (written before this contract) are not converted in bulk. Edit
 such a file as it is on the day it covers. When it rolls over, give the old file a new front
@@ -220,8 +259,8 @@ the contract above.
 Do not narrate history beyond what is needed to continue. Do not duplicate what other artifacts
 already hold (specs, plans, ADRs, issues, commits, diffs) — reference them by path or URL.
 Write in the language the project's documentation uses; the front matter keys and the H2 names
-stay as given above. Redact secrets, tokens, passwords and personal data, in the front matter as
-well as in the body.
+stay as given above, and the six lists are always in English. Redact secrets, tokens, passwords and
+personal data, in the front matter as well as in the body.
 
 If the user passed arguments, treat them as the focus of the next session and shape the document
 around it.

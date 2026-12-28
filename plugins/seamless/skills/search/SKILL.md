@@ -132,7 +132,7 @@ When the names leave too many files, narrow by time first.
 
 Print the front matter lines of each file that match a pattern, prefixed with the file's path
 and line number like `grep -Hn`, so that every match stays tied to its file. The block ends at
-the closing `---`, at the first line when the file has no front matter, and after 40 lines when
+the closing `---`, at the first line when the file has no front matter, and after 120 lines when
 the closing `---` is missing; CRLF line endings are stripped. The pattern is matched inside awk
 against the front matter line alone, lowercased, never against the prefixed output: a word in a
 directory name would otherwise match every line of every file below it.
@@ -141,7 +141,7 @@ directory name would otherwise match every line of every file below it.
 re='<pattern>'
 for f in <dir>/*.md; do
   [ -f "$f" ] || continue
-  awk -v re="$re" '{sub(/\r$/,"")} NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit} NR>40{exit} NR>1&&tolower($0)~re{print FILENAME":"NR":"$0}' "$f"
+  awk -v re="$re" '{sub(/\r$/,"")} NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit} NR>120{exit} NR>1&&tolower($0)~re{print FILENAME":"NR":"$0}' "$f"
 done
 ```
 
@@ -152,11 +152,13 @@ not a key):
 - the whole front matter: `re=''`
 - a ticket, exactly (`ABC-123` must not match `ABC-1234`): `re='^ticket: *"?abc-123"? *(#.*)?$'`
 - every summary: `re='^summary:'`
-- a word in any key (`task`, `summary`, `key_points`, `tags`, `repos`, ...): `re='billing'`
+- a word in any key (`task`, `summary`, `tags`, `repos`, the lists, ...): `re='billing'`
 
-Filter on `task`, `ticket`, `date`, `started`, `status`, `summary`, `key_points`, `repos` and
-`tags`. The `summary` line, with `key_points` when present, often answers a "what were we doing"
-question on its own.
+Filter on `task`, `ticket`, `date`, `started`, `status`, `summary`, `repos` and `tags`, and on the
+lists that close the block: `subject`, `need`, `work`, `setting`, `finding` and `decision`, or
+`key_points` in older files. The lists are in English whatever the language of the body, and name
+the general thing before the local name. The `summary` line often answers a "what were we doing"
+question on its own; `finding` and `decision` say what was learned and chosen.
 
 ## 6. Heading pass
 
@@ -170,7 +172,7 @@ only `substr()`, `index()` and plain regexes, so it runs the same in macOS awk a
 awk '
 { sub(/\r$/, "") }
 NR == 1 && $0 == "---" { fm = 1; next }
-fm { if ($0 == "---" || NR > 40) fm = 0; next }
+fm { if ($0 == "---" || NR > 120) fm = 0; next }
 {
   s = $0; i = 0
   while (i < 3 && substr(s, 1, 1) == " ") { s = substr(s, 2); i++ }
@@ -202,9 +204,9 @@ read). Nothing else.
 A task keeps one file per day. To follow it, read the front matter of each file and go back
 through `previous` or forward through `next`; the files sit in the same directory. Files with
 the same `task` key form the task even when a link is missing. The active file is the one whose
-`status` is `active`. `done` marks a task finished on that day, but the work may have resumed
-later: a done file may have a `next`, or a later file of the same `task` may name it in
-`previous`.
+`status` is `active`. `done` marks a task finished on that day and `dropped` one given up or
+replaced, but the work may have resumed later: such a file may have a `next`, or a later file of
+the same `task` may name it in `previous`.
 
 ## 9. Files without front matter
 

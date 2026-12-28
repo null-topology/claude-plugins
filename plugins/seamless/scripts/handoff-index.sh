@@ -204,7 +204,7 @@ project() {
         if (substr(v, 1, 1) == "[") flow(k, substr(v, 2))
         else if (blank(line)) { clear(k); list = k }
       }
-      else if (k == "status") { v = scalar(line); if (v == "active" || v == "frozen" || v == "done") status = v }
+      else if (k == "status") { v = scalar(line); if (v ~ /^(active|frozen|done|dropped)$/) status = v }
       else if (k == "date") { v = day_of(scalar(line)); if (v != "") date = v }
       else if (k == "started") { v = day_of(scalar(line)); if (v != "") started = v }
       else if (k == "ticket") { v = scalar(line); if (v != "") ticket = v }
