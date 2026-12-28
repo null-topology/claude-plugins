@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "seamless": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/server.js"],
+      "env": {
+        "HOME": "${HOME:-}",
+        "CLAUDE_PROJECT_DIR": "${CLAUDE_PROJECT_DIR:-}",
+        "AGENT_WORKING_DIR": "${AGENT_WORKING_DIR:-}",
+        "SEAMLESS_MEMORY": "${SEAMLESS_MEMORY:-}",
+        "SEAMLESS_DATA_DIR": "${SEAMLESS_DATA_DIR:-}",
+        "SEAMLESS_HANDOFF_DIR": "${SEAMLESS_HANDOFF_DIR:-}",
+        "SEAMLESS_SEARCH_ROOT": "${SEAMLESS_SEARCH_ROOT:-}",
+        "SEAMLESS_ANCESTORS": "${SEAMLESS_ANCESTORS:-}"
+      }
+    }
+  }
+}
