@@ -60,13 +60,14 @@ installed by strangers, so the rules below are about shipping something others c
 
 - Semantic versioning per plugin. The version lives in two places and they must match:
   `plugins/<name>/.claude-plugin/plugin.json` and that plugin's entry in
-  `.claude-plugin/marketplace.json`.
+  `.claude-plugin/marketplace.json`. A plugin with a `package.json` carries it there and in its
+  lock file too, and its `dist/` is rebuilt in the same commit, since a bundle may contain it.
 - Every user-visible change bumps the version in the same commit. Users get updates only through
   `claude plugin marketplace update`, so an unbumped change is invisible to them.
 - Each version bump is tagged on its commit as `<plugin>/v<version>` (annotated tag, one line
   saying what the release is). Tags are pushed together with the commit. One repository, many
   plugins, so tags carry the plugin name.
-- Release procedure: bump both version fields, update the plugin README if behaviour changed,
+- Release procedure: bump every version field, update the plugin README if behaviour changed,
   commit, tag, `git push --follow-tags`, then on the maintainer's machine
   `claude plugin marketplace update <marketplace>` and reinstall to confirm the new version lands.
 
