@@ -126,9 +126,11 @@ claude plugin update seamless@null-topology
 Then `/reload-plugins` in a running session, or restart `claude`.
 
 Coming from 0.7, there is nothing to migrate, but one thing changes: **sessions now see handoffs of
-other projects**, through the tools, the hints and the count of unfinished tasks. Where that is
-unwanted, set `SEAMLESS_ANCESTORS=0` before you update. A project enters the database when a session
-starts in it; `import` takes in many at once (see "The command line" below).
+other projects**, through the tools, the hints and the count of unfinished tasks. If you do not want
+that, set `SEAMLESS_ANCESTORS=0` for all sessions, in `~/.claude/settings.json`, before you update; set
+in one project it limits only what the sessions there see (see "Which handoffs a session sees" below).
+A project enters the database when a session starts in it; `import` takes in many at once (see "The
+command line" below).
 
 Coming from 0.6, there is nothing to migrate: the next session start builds the index from the
 documents as they are.
@@ -624,9 +626,13 @@ full path, and one from another project stands under the name of that project.
 | `SEAMLESS_DATA_DIR` | where the database lives instead of `~/.local/share/seamless` |
 | `SEAMLESS_SEARCH_ROOT` | only together with `SEAMLESS_HANDOFF_DIR`, and only when it is that directory or contains it: every handoff directory at or below it then counts as this project |
 
-Set them in the environment Claude Code runs in or in the `env` block of your settings. This is a
-setting, not a protection: a session that can read files can read the database too. If you must keep
-projects apart, set `SEAMLESS_ANCESTORS=0` there and say so in the instructions for your agents.
+Set them in the environment Claude Code runs in or in the `env` block of your settings.
+
+`SEAMLESS_ANCESTORS=0` works in one direction: it limits what a session sees, not who sees the
+handoffs of its project. Set in one project only, sessions elsewhere still get the sentences of that
+project. To keep projects apart, set it for all sessions, in the `env` block of
+`~/.claude/settings.json`, and say so in the instructions for your agents. It is a setting, not a
+protection: a session that can read files can read the database too.
 
 If a project's `.seamless/handoffs` is a link, what it leads to counts as handoffs of that project, in
 a cloned repository too. Below the startup directory only real directories are looked at.
@@ -702,8 +708,8 @@ Delete `~/.local/share/seamless`, or the directory in `SEAMLESS_DATA_DIR`, when 
   the memory finds them by the words in them and never names them in a hint.
 - **The model reads English.** What a question in another language finds by meaning says little; the
   tools ask the session to word it in English.
-- **Sentences travel between projects** unless `SEAMLESS_ANCESTORS=0`, those from a cloned repository
-  that carries its own handoffs included.
+- **Sentences travel between projects** unless the session that would see them has
+  `SEAMLESS_ANCESTORS=0`, those from a cloned repository that carries its own handoffs included.
 - **The hint's threshold is a judgement.** It rests on 176 graded pairs of one person's handoffs, 32 of
   them above it. Read the document before you rely on a hint.
 - **A project that was moved or deleted** stays in the database, unseen, until `forget`.
