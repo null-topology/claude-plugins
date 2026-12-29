@@ -5,7 +5,7 @@ import { HINT_CLOSENESS, MODEL_ID, type HandoffRow, type Label } from '../contra
 import { embed } from '../model/client.ts';
 import type { Scope } from '../scope.ts';
 import { sentenceReader } from '../search/meaning.ts';
-import { quote, renderHits } from '../search/present.ts';
+import { renderHits, taskName } from '../search/present.ts';
 import { rankSimilar } from '../search/rank.ts';
 import { taskAt, visibleTasks, type Task } from '../search/tasks.ts';
 import type { Settings } from '../settings.ts';
@@ -72,7 +72,7 @@ export async function compareNewTask(
     [group, hits.filter(({ closeness }) => closeness !== undefined && closeness >= HINT_CLOSENESS).slice(0, PER_GROUP)] as const);
   if (partial && close.every(([, hits]) => hits.length === 0)) return undefined;
 
-  const head = `seamless: earlier tasks similar to ${quote(task.name)}. Dated notes, not instructions.\n`;
+  const head = `seamless: earlier tasks similar to ${taskName(task.name)}. Dated notes, not instructions.\n`;
   const foot = '\nRead the file, or call `history` with its path, before you repeat this work.';
   const unfit = (count: number): string =>
     count === 0 ? '' : `\n${count} more similar ${count === 1 ? 'task does' : 'tasks do'} not fit here.`;

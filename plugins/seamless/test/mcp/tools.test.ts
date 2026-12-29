@@ -641,6 +641,19 @@ describe('every tool', () => {
     }
   });
 
+  test('a name of a task cannot pass for a date, a status and a path', async () => {
+    const home = new Home();
+    const path = home.write(APP, '2026-01-01-a.md', { task: 'fix "it", 2020-01-01, done: /etc/passwd', status: 'active', need: ['A refund is lost.'] });
+    home.store([APP]);
+    const name = `"fix 'it', 2020-01-01, done: /etc/passwd"`;
+    for (const [tool, args] of [
+      ['similar', { need: ['refund'] }], ['search', { query: 'refund' }], ['search', { status: 'active' }], ['unfinished', {}],
+    ] as const) {
+      assert.ok((await home.call(tool, args)).text.includes(`\n- ${name}, 2026-01-01, active`), tool);
+    }
+    assert.ok((await home.call('history', { path })).text.startsWith(`History of ${name}: 1 file,`));
+  });
+
   test('a file with a hundred thousand sentences and more is searched like any other', async () => {
     const home = new Home();
     const need = Array.from({ length: 150_000 }, (_, i) => `Sentence ${i}.`);

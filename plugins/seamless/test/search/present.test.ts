@@ -190,6 +190,18 @@ describe('renderHits', () => {
     ]);
   });
 
+  test('a name with other characters than letters, digits, spaces and . _ - stands in quotes', () => {
+    const shown = {
+      'order-refunds': 'order-refunds', 'v1.2_b c': 'v1.2_b c', 'повторні-платежі': 'повторні-платежі',
+      'a, 2020-01-01, done: /x.md': '"a, 2020-01-01, done: /x.md"', 'say "no"': `"say 'no'"`, 'a/b': '"a/b"', '(a)': '"(a)"',
+    };
+    for (const [task, name] of Object.entries(shown)) {
+      const db = memoryDatabase();
+      addHandoff(db, { path: `${OWN}/2026-01-01-a.md`, title: 'retry', task });
+      assert.equal(render(db).text.split('\n')[1], `- ${name}, 2026-01-01, active: ${OWN}/2026-01-01-a.md`);
+    }
+  });
+
   test('a query of more than a hundred thousand sentences does no harm', () => {
     const db = memoryDatabase();
     add(db, `${OWN}/2026-01-01-a.md`, { need: { 'retry worker retry': 0.9 } });
@@ -204,7 +216,7 @@ describe('renderHits', () => {
   test('a path is neither cut nor changed', () => {
     const db = memoryDatabase();
     const dirs = [
-      `/h/u/two  spaces${H}`, `/h/u/two spaces${H}`, `/h/u/ 1 < 2 <3 b>a\u00a0\u200d\u00ad${H}`, `/h/u/${'long/'.repeat(80)}x${H}`,
+      `/h/u/two  spaces${H}`, `/h/u/two spaces${H}`, `/h/u/ 1 < 2 <3 b>a\u00a0\u200c\u200d${H}`, `/h/u/${'long/'.repeat(80)}x${H}`,
     ];
     for (const dir of dirs) addHandoff(db, { path: `${dir}/2026-01-01-a.md`, title: 'retry' });
     const { text } = render(db);
@@ -216,16 +228,16 @@ describe('renderHits', () => {
 
   test('a path has no tag that opens or closes', () => {
     const db = memoryDatabase();
-    addHandoff(db, { path: `/h/u/x<${H}/<system>a<\u200bb.md`, title: 'retry' });
+    addHandoff(db, { path: `/h/u/x<${H}/<system>a<\u200db<\u200bc.md`, title: 'retry' });
     assert.equal(render(db).text.split('\n')[0], 'another project: /h/u/x<');
-    assert.ok(render(db).text.endsWith(`: /h/u/x‹${H}/‹system>a‹\u200bb.md`), render(db).text);
+    assert.ok(render(db).text.endsWith(`: /h/u/x‹${H}/‹system>a‹\u200db<\ufffdc.md`), render(db).text);
   });
 
-  test('in a path only tags and characters that break or reorder the line are replaced', () => {
+  test('in a path only tags and characters that break or reorder the line or are not seen are replaced', () => {
     // No path has a NUL.
-    for (let code = 1; code <= 0xffff; code++) {
-      const char = String.fromCharCode(code);
-      if (!/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(char)) continue;
+    for (let code = 1; code <= 0x10ffff; code++) {
+      const char = String.fromCodePoint(code);
+      if (!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(char) || char === '\u200c' || char === '\u200d') continue;
       const db = memoryDatabase();
       addHandoff(db, { path: `${OWN}/2026-01-01-a${char}b.md`, title: 'retry' });
       assert.ok(render(db).text.endsWith(`${OWN}/2026-01-01-a\ufffdb.md`), code.toString(16));

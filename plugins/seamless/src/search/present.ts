@@ -26,6 +26,15 @@ export function quote(text: string): string {
 }
 
 /**
+ * The name of a task as `quote` gives it. One with other characters than names have stands in quotes,
+ * so that it cannot pass for the date, the status and the path that follow it.
+ */
+export function taskName(name: string): string {
+  const line = quote(name);
+  return /^[\p{L}\p{Nd} ._-]+$/u.test(line) ? line : `"${line.replaceAll('"', "'")}"`;
+}
+
+/**
  * The tasks as a hint shows them, under the headings of their groups. A task that no longer fits
  * into `maxChars` is left out whole and counted in `left`.
  */
@@ -45,7 +54,7 @@ export function renderHits(
 export const entryOf = (db: DatabaseSync, hit: Ranked, query: Query, withCloseness: boolean): Entry =>
   ({ dir: hit.task.dir, lines: linesOf(db, hit, query, withCloseness) });
 
-/** What is said of one task or file. The lines hold text from handoffs only as `quote` returns it. */
+/** What is said of one task or file. The lines hold text from handoffs only as `quote` or `taskName` returns it. */
 export interface Entry {
   readonly dir: string;
   readonly lines: readonly string[];
@@ -87,10 +96,12 @@ export function layOut(entries: ReadonlyMap<Group, readonly Entry[]>, maxChars: 
 export const projectOf = (dir: string): string => dir.replace(/\/\.seamless\/handoffs$/, '') || '/';
 
 /**
- * A path as it is, since a changed one opens nothing. Only tags and what would break the line or
- * change the order in which it is read are replaced.
+ * A path as it is, since a changed one opens nothing. Only tags, what would break the line or change
+ * the order in which it is read, and characters nobody sees are replaced. The two joiners stay: names
+ * in some scripts and emoji need them.
  */
-const onLine = (path: string): string => withoutTags(path.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, '\ufffd'));
+export const onLine = (path: string): string =>
+  withoutTags(path.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '\ufffd'));
 
 /** Date, status, `more` and path of a file. */
 export const fileLine = (file: HandoffRow, ...more: string[]): string =>
@@ -100,7 +111,7 @@ function linesOf(db: DatabaseSync, hit: Ranked, query: Query, withCloseness: boo
   const { task, closeness } = hit;
   const file = hit.closest ?? hit.file;
   const more = withCloseness && closeness !== undefined ? [`closeness ${closeness.toFixed(2)}`] : [];
-  const lines = [`- ${quote(task.name)}, ${fileLine(file, ...more)}`];
+  const lines = [`- ${taskName(task.name)}, ${fileLine(file, ...more)}`];
   const newest = task.files[0]!;
   if (newest !== file) lines.push(`  newest file, ${fileLine(newest)}`);
 

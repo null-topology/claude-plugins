@@ -1,6 +1,6 @@
 /**
  * What the four tools say. Every answer starts from `visibleTasks` or `taskAt`, and text from a
- * handoff enters it only through `quote`.
+ * handoff enters it only through `quote` or `taskName`.
  */
 
 import { realpathSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { basename, dirname, join } from 'node:path';
 import { GROUPS, type Group, type HandoffRow, type Lists, type Status } from '../contract.ts';
 import { groupOf, type Scope } from '../scope.ts';
 import { sentenceReader, type Vectors } from '../search/meaning.ts';
-import { entryOf, fileLine, layOut, projectOf, quote, type Entry, type LaidOut } from '../search/present.ts';
+import { entryOf, fileLine, layOut, projectOf, quote, taskName, type Entry, type LaidOut } from '../search/present.ts';
 import { rankSearch, rankSimilar, type Ranked } from '../search/rank.ts';
 import { daysUntouched, hasNoStatus, isUnfinished, taskAt, visibleTasks, type Task } from '../search/tasks.ts';
 import { sharedWords } from '../search/words.ts';
@@ -114,7 +114,7 @@ export function search(db: DatabaseSync, scope: Scope, args: SearchArgs, vector:
     ],
     entries: entriesOf(byGroup(found), limit, ({ task, file }) => ({
       dir: task.dir,
-      lines: [`- ${quote(task.name)}, ${fileLine(file)}`, ...newestLine(task, file), ...summaryLine(file)],
+      lines: [`- ${taskName(task.name)}, ${fileLine(file)}`, ...newestLine(task, file), ...summaryLine(file)],
     })),
     total: found.length,
     foot: (left) => notShown(left, 'Narrow the filters or raise `limit`.'),
@@ -148,7 +148,7 @@ export function history(db: DatabaseSync, scope: Scope, path: string): string | 
   });
   return compose({
     head: [
-      `History of ${quote(name)}: ${count(files.length, 'file')}, newest first. A decision or finding stands under the newest file that has it. ${DATED}`,
+      `History of ${taskName(name)}: ${count(files.length, 'file')}, newest first. A decision or finding stands under the newest file that has it. ${DATED}`,
     ],
     entries: new Map([[group, entries]]),
     total: files.length,
@@ -176,7 +176,7 @@ export function unfinished(db: DatabaseSync, scope: Scope, args: UnfinishedArgs)
     entries: entriesOf(next, limit, ({ task, days }) => {
       const newest = task.files[0]!;
       const age = days === undefined ? [] : [`untouched for ${count(days, 'day')}`];
-      return { dir: task.dir, lines: [`- ${quote(task.name)}, ${fileLine(newest, ...age)}`, ...summaryLine(newest)] };
+      return { dir: task.dir, lines: [`- ${taskName(task.name)}, ${fileLine(newest, ...age)}`, ...summaryLine(newest)] };
     }),
     total,
     foot: (left, each) => notShown(left, `The same call with \`skip: ${skip + each}\` shows the next ones.`),
@@ -236,7 +236,7 @@ function foundEntry(db: DatabaseSync, { task, file: best, closest, closeness }: 
     ?? matchIn((candidate) => matchingSentence(db, candidate, query))
     ?? withoutMatch(closest ?? best, closest !== undefined);
   const near = file === closest ? [`closeness ${closeness!.toFixed(2)}`] : [];
-  return { dir: task.dir, lines: [`- ${quote(task.name)}, ${fileLine(file, ...near)}`, ...newestLine(task, file), ...lines] };
+  return { dir: task.dir, lines: [`- ${taskName(task.name)}, ${fileLine(file, ...near)}`, ...newestLine(task, file), ...lines] };
 }
 
 function matchingLine({ path }: HandoffRow, query: string): string | undefined {
