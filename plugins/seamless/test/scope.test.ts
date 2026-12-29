@@ -1,7 +1,7 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,6 +125,23 @@ describe('sessionDirectories', () => {
 
   test('lists only SEAMLESS_HANDOFF_DIR when it is set', () => {
     assert.deepEqual(list({ SEAMLESS_HANDOFF_DIR: join(base, 'u/q', H) }, 'u/p/s'), ['u/q']);
+  });
+
+  test('takes a link at the startup directory and above, and only real directories below', () => {
+    const away = join(base, 'away');
+    mkdirSync(join(away, H), { recursive: true });
+    const linked = (dir: string, target: string): void => {
+      mkdirSync(join(base, 'l', dir, '..'), { recursive: true });
+      symlinkSync(join(away, target), join(base, 'l', dir));
+    };
+    linked(H, H);
+    linked('s/.seamless', '.seamless');
+    linked(`s/one/${H}`, H);
+    linked('s/two/.seamless', '.seamless');
+    linked('s/three', '');
+    mkdirSync(join(base, 'l/s/four', H), { recursive: true });
+    assert.deepEqual(list({}, 'l/s'), ['l/s', 'l', 'l/s/four']);
+    assert.deepEqual(list({ AGENT_WORKING_DIR: '/none' }, 'l/s'), ['l/s', 'l', 'l/s/four']);
   });
 
   test('says when the time ran out', () => {

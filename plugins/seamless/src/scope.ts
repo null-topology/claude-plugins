@@ -3,12 +3,13 @@
  * passes through `groupOf`, before any filter, ranking, count or limit.
  */
 
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import type { Group } from './contract.ts';
 import { isWithin, type Settings } from './settings.ts';
 
-const SUFFIX = '/.seamless/handoffs';
-const PRUNED = new Set(['.git', 'node_modules', 'worktrees', '.worktrees', '.terraform', 'vendor']);
+export const SUFFIX = '/.seamless/handoffs';
+/** Names of directories no walk goes into. */
+export const PRUNED: ReadonlySet<string> = new Set(['.git', 'node_modules', 'worktrees', '.worktrees', '.terraform', 'vendor']);
 const MAX_DEPTH = 7;
 
 export interface Scope {
@@ -72,16 +73,18 @@ export function groupOf(scope: Scope, dir: string): Group | undefined {
 
 /**
  * The existing handoff directories the SessionStart hook would list: the location, those above,
- * then those below the startup directory, nearest first. `complete` is false when `deadline`
- * (milliseconds since the epoch) ended the walk early.
+ * then those below the startup directory, nearest first. As in that hook, a link counts at the
+ * startup directory and above, where people set it on purpose, and not below. `complete` is false
+ * when `deadline` (milliseconds since the epoch) ended the walk early.
  */
 export function sessionDirectories(scope: Scope, deadline: number): { dirs: string[]; complete: boolean } {
   const dirs = new Set<string>();
-  const add = (dir: string): void => {
-    if (existsSync(dir) && todayGroup(scope, dir) !== undefined) dirs.add(dir);
+  const add = (dir: string, isThere: (dir: string) => boolean = existsSync): void => {
+    if (isThere(dir) && todayGroup(scope, dir) !== undefined) dirs.add(dir);
   };
   add(scope.location);
   if (scope.override !== undefined) return { dirs: [...dirs], complete: true };
+  add(scope.start === '/' ? SUFFIX : scope.start + SUFFIX);
 
   for (let above = scope.start; above !== '/' && above !== ''; ) {
     above = above.slice(0, above.lastIndexOf('/'));
@@ -102,11 +105,20 @@ export function sessionDirectories(scope: Scope, deadline: number): { dirs: stri
       }
       for (const entry of entries) {
         if (!entry.isDirectory() || PRUNED.has(entry.name)) continue;
-        if (entry.name === '.seamless') add(parent + SUFFIX);
+        if (entry.name === '.seamless') add(parent + SUFFIX, isRealDirectory);
         deeper.push(`${parent}/${entry.name}`);
       }
     }
     level = deeper;
   }
   return { dirs: [...dirs], complete: true };
+}
+
+/** Whether `dir` is there as a directory and not as a link to one. */
+function isRealDirectory(dir: string): boolean {
+  try {
+    return lstatSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
 }
