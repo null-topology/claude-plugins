@@ -671,7 +671,7 @@ describe('every tool', () => {
     const embed = () => assert.fail('asked for a vector');
     for (const [tool, args] of [['similar', { need: ['x'] }], ['search', { query: 'x' }], ['search', { status: 'done' }], ['history', { path: '/x' }], ['unfinished', {}]] as const) {
       assert.deepEqual(await home.call(tool, args, {}, embed), {
-        text: `The handoff memory does not work: its database is damaged; to build it anew from the handoffs, run node "/plugin/dist/cli.js" rebuild. Until then, look through the handoff files themselves.`,
+        text: `The handoff memory does not work: its database is damaged; to build it anew from the handoffs, run SEAMLESS_DATA_DIR="${dataDir}" node "/plugin/dist/cli.js" rebuild. Until then, look through the handoff files themselves.`,
         isError: true,
       });
     }

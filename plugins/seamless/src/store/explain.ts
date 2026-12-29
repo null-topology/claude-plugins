@@ -1,11 +1,20 @@
 /** Says to a person why the memory does not work. */
 
-import type { Settings } from '../settings.ts';
+import { defaultDataDir, type Settings } from '../settings.ts';
 import type { Unavailable } from './directory.ts';
+
+/**
+ * What has to stand before a command that is to work on the same data directory: the variable may be
+ * set for Claude Code only, and a shell without it means the default one.
+ */
+function variableFor({ dataDir, home }: Settings): string {
+  if (dataDir === undefined || dataDir === defaultDataDir(home)) return '';
+  return `SEAMLESS_DATA_DIR="${dataDir.replace(/["$`\\]/g, '\\$&')}" `;
+}
 
 /** One sentence without a full stop. `cli` is the path of the command line's bundle. */
 export function explain(state: Unavailable, settings: Settings, cli: string): string {
-  const command = `node "${cli}" rebuild`;
+  const command = `${variableFor(settings)}node "${cli}" rebuild`;
   switch (state) {
     case 'off':
       return 'SEAMLESS_MEMORY=off switches it off';

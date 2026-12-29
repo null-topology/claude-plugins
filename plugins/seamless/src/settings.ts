@@ -43,6 +43,9 @@ export function isWithin(path: string, parent: string): boolean {
   return path === parent || path.startsWith(parent === '/' ? '/' : `${parent}/`);
 }
 
+/** Where the database lives when SEAMLESS_DATA_DIR says nothing else. */
+export const defaultDataDir = (home: string): string => cleanPath(`${home}/.local/share/seamless`);
+
 /**
  * Settings of a session that started in `start`. A relative `start` is taken from the current
  * directory, a relative handoff directory or search root from `start`, a relative data directory
@@ -64,7 +67,7 @@ export function readSettings(env: Environment, start: string): Settings {
     off: env['SEAMLESS_MEMORY'] === 'off',
     home: cleanPath(home),
     start: cleanStart,
-    dataDir: resolve(env['SEAMLESS_DATA_DIR'], home) ?? (home === '' ? undefined : cleanPath(`${home}/.local/share/seamless`)),
+    dataDir: resolve(env['SEAMLESS_DATA_DIR'], home) ?? (home === '' ? undefined : defaultDataDir(home)),
     handoffDir: resolve(env['SEAMLESS_HANDOFF_DIR'], cleanStart),
     // handoff-paths.sh does not expand "~" here.
     agentDir: agentDir ? cleanPath(agentDir.startsWith('/') ? agentDir : `${cleanStart}/${agentDir}`) : undefined,
