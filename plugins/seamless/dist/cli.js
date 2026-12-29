@@ -1,5 +1,5 @@
 // src/cli/main.ts
-import { accessSync as accessSync2, constants as constants2, existsSync as existsSync4, readFileSync as readFileSync5, statSync as statSync3 } from "node:fs";
+import { accessSync as accessSync2, constants as constants2, existsSync as existsSync3, readdirSync as readdirSync3, readFileSync as readFileSync5, statSync as statSync3 } from "node:fs";
 import { join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -477,9 +477,6 @@ function setValue(db, key, text) {
   db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, text);
 }
 
-// src/scope.ts
-import { existsSync as existsSync2, readdirSync as readdirSync2 } from "node:fs";
-
 // src/settings.ts
 function cleanPath(path) {
   const kept = [];
@@ -493,6 +490,7 @@ function cleanPath(path) {
 function isWithin(path, parent) {
   return path === parent || path.startsWith(parent === "/" ? "/" : `${parent}/`);
 }
+var defaultDataDir = (home) => cleanPath(`${home}/.local/share/seamless`);
 function readSettings(env, start) {
   const home = env["HOME"] ?? "";
   const cleanStart = cleanPath(start.startsWith("/") ? start : `${process.cwd()}/${start}`);
@@ -507,7 +505,7 @@ function readSettings(env, start) {
     off: env["SEAMLESS_MEMORY"] === "off",
     home: cleanPath(home),
     start: cleanStart,
-    dataDir: resolve(env["SEAMLESS_DATA_DIR"], home) ?? (home === "" ? void 0 : cleanPath(`${home}/.local/share/seamless`)),
+    dataDir: resolve(env["SEAMLESS_DATA_DIR"], home) ?? (home === "" ? void 0 : defaultDataDir(home)),
     handoffDir: resolve(env["SEAMLESS_HANDOFF_DIR"], cleanStart),
     // handoff-paths.sh does not expand "~" here.
     agentDir: agentDir ? cleanPath(agentDir.startsWith("/") ? agentDir : `${cleanStart}/${agentDir}`) : void 0,
@@ -519,76 +517,18 @@ function readSettings(env, start) {
 // src/scope.ts
 var SUFFIX = "/.seamless/handoffs";
 var PRUNED = /* @__PURE__ */ new Set([".git", "node_modules", "worktrees", ".worktrees", ".terraform", "vendor"]);
-var MAX_DEPTH = 7;
-function resolveScope(settings2) {
-  const { start, home, handoffDir, agentDir, searchRoot, limited } = settings2;
-  const inStart = start === "/" ? SUFFIX : start + SUFFIX;
-  const inAgent = agentDir && (agentDir === "/" ? "/workspace/handoffs" : `${agentDir}/workspace/handoffs`);
-  return {
-    start,
-    home,
-    override: handoffDir,
-    location: handoffDir ?? inAgent ?? inStart,
-    root: handoffDir && searchRoot && isWithin(handoffDir, searchRoot) ? searchRoot : void 0,
-    limited
-  };
-}
-function todayGroup(scope, dir) {
-  if (/[\n\r]/.test(dir)) return void 0;
-  if (dir === scope.location) return "own";
-  if (scope.override !== void 0 || !dir.endsWith(SUFFIX)) return void 0;
-  const project = dir.slice(0, -SUFFIX.length);
-  const start = scope.start === "/" ? "" : scope.start;
-  if (project === start) return "own";
-  if (dir.startsWith(`${start}/`)) {
-    const below = dir.slice(start.length + 1).split("/");
-    const name = start.slice(start.lastIndexOf("/") + 1);
-    return below.length <= MAX_DEPTH && ![name, ...below].some((segment) => PRUNED.has(segment)) ? "own" : void 0;
-  }
-  if (scope.limited) return void 0;
-  for (let above = start; ; ) {
-    above = above.slice(0, above.lastIndexOf("/"));
-    if (above === "" || above === scope.home) return void 0;
-    if (project === above) return "above";
-  }
-}
-function sessionDirectories(scope, deadline) {
-  const dirs = /* @__PURE__ */ new Set();
-  const add = (dir) => {
-    if (existsSync2(dir) && todayGroup(scope, dir) !== void 0) dirs.add(dir);
-  };
-  add(scope.location);
-  if (scope.override !== void 0) return { dirs: [...dirs], complete: true };
-  for (let above = scope.start; above !== "/" && above !== ""; ) {
-    above = above.slice(0, above.lastIndexOf("/"));
-    if (above === "" || above === scope.home) break;
-    add(above + SUFFIX);
-  }
-  let level = [scope.start === "/" ? "" : scope.start];
-  for (let depth = 0; depth < MAX_DEPTH - 1 && level.length > 0; depth++) {
-    const deeper = [];
-    for (const parent of level) {
-      if (Date.now() > deadline) return { dirs: [...dirs], complete: false };
-      let entries;
-      try {
-        entries = readdirSync2(parent || "/", { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const entry of entries) {
-        if (!entry.isDirectory() || PRUNED.has(entry.name)) continue;
-        if (entry.name === ".seamless") add(parent + SUFFIX);
-        deeper.push(`${parent}/${entry.name}`);
-      }
-    }
-    level = deeper;
-  }
-  return { dirs: [...dirs], complete: true };
-}
+
+// src/search/present.ts
+var withoutTags = (text) => text.replace(new RegExp("<(?=\\p{Cf}*(?: ?\\/|\\p{L}))", "gu"), "‹");
+var onLine = (path) => withoutTags(path.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "�"));
 
 // src/store/explain.ts
+function variableFor({ dataDir, home }) {
+  if (dataDir === void 0 || dataDir === defaultDataDir(home)) return "";
+  return `SEAMLESS_DATA_DIR="${dataDir.replace(/["$`\\]/g, "\\$&")}" `;
+}
 function explain(state, settings2, cli) {
-  const command2 = `node "${cli}" rebuild`;
+  const command2 = `${variableFor(settings2)}node "${cli}" rebuild`;
   switch (state) {
     case "off":
       return "SEAMLESS_MEMORY=off switches it off";
@@ -612,13 +552,13 @@ function explain(state, settings2, cli) {
 }
 
 // src/store/rebuild.ts
-import { existsSync as existsSync3, readFileSync as readFileSync4, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync2, readFileSync as readFileSync4, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join4 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // src/store/sync.ts
 import { createHash as createHash2 } from "node:crypto";
-import { lstatSync as lstatSync2, readdirSync as readdirSync3, readFileSync as readFileSync3 } from "node:fs";
+import { lstatSync as lstatSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, realpathSync } from "node:fs";
 
 // src/store/parse.ts
 var LAST_FENCE = 120;
@@ -682,23 +622,26 @@ function plainItem(text) {
 }
 function flowItems(text) {
   const items = [];
-  for (let rest = text; ; ) {
-    const value2 = trim(rest);
+  const lastBracket = text.lastIndexOf("]");
+  for (let start = 0; ; ) {
+    let first = start;
+    while (isBlank(text[first])) first++;
     let item;
-    if (/^["']/.test(value2)) {
-      const quoted = unquote(value2);
+    if (text[first] === '"' || text[first] === "'") {
+      const quoted = unquote(text.slice(first));
       if (!quoted) return void 0;
       item = quoted.value;
-      rest = quoted.rest;
+      start = text.length - quoted.rest.length;
     }
-    const end = rest.search(/[,\]]/);
-    if (end < 0 || rest.indexOf("]", end) < 0) return void 0;
-    if (item === void 0) item = plainItem(rest.slice(0, end));
-    else if (!isRest(rest.slice(0, end))) item = "";
+    let end = start;
+    while (end < text.length && text[end] !== "," && text[end] !== "]") end++;
+    if (lastBracket < end) return void 0;
+    const between = text.slice(start, end);
+    if (item === void 0) item = plainItem(between);
+    else if (!isRest(between)) item = "";
     items.push(item);
-    const last = rest[end] === "]";
-    rest = rest.slice(end + 1);
-    if (last) return isRest(rest) ? items : void 0;
+    start = end + 1;
+    if (text[end] === "]") return isRest(text.slice(start)) ? items : void 0;
   }
 }
 function dayOf(text) {
@@ -808,7 +751,7 @@ function parseHandoff(file, content, side) {
 var sha256 = (data) => createHash2("sha256").update(data).digest("hex");
 var inDir = (dir, file) => dir === "/" ? `/${file}` : `${dir}/${file}`;
 var isHandoffName = (file) => file.endsWith(".md") && !file.startsWith(".");
-var handoffFiles = (dir) => readdirSync3(dir, { withFileTypes: true }).filter((entry) => entry.isFile() && isHandoffName(entry.name)).map((entry) => entry.name);
+var handoffFiles = (dir) => readdirSync2(dir, { withFileTypes: true }).filter((entry) => entry.isFile() && isHandoffName(entry.name)).map((entry) => entry.name);
 var isMissing = (error) => ["ENOENT", "ENOTDIR"].includes(error.code ?? "");
 function regularFile(path) {
   try {
@@ -957,10 +900,22 @@ function isGone(dir, file) {
     return false;
   }
 }
+function realPath(path) {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return void 0;
+  }
+}
 function forget(db, directory) {
+  const place = realPath(directory);
+  const isThere = (dir) => {
+    if (isWithin(dir, directory)) return true;
+    return place !== void 0 && (isWithin(dir, place) || isWithin(realPath(dir) ?? dir, place));
+  };
   return write(db, () => {
     let handoffs = 0;
-    const dirs = knownDirectories(db).filter((dir) => isWithin(dir, directory));
+    const dirs = knownDirectories(db).filter(isThere);
     for (const dir of dirs) {
       const rows = db.prepare("SELECT h.id FROM handoff h JOIN dir d ON d.id = h.dir WHERE d.path = ?").all(dir);
       for (const { id } of rows) removeHandoff(db, id);
@@ -968,7 +923,7 @@ function forget(db, directory) {
       handoffs += rows.length;
     }
     db.exec("DELETE FROM vector WHERE hash NOT IN (SELECT hash FROM sentence)");
-    return { dirs: dirs.length, handoffs };
+    return { dirs: dirs.length, handoffs, elsewhere: dirs.filter((dir) => !isWithin(dir, directory)) };
   });
 }
 function compact(db) {
@@ -1054,7 +1009,7 @@ function isRunning(pid) {
   }
 }
 function readOld(file) {
-  if (!existsSync3(file)) return { dirs: [], announced: false };
+  if (!existsSync2(file)) return { dirs: [], announced: false };
   let announced = true;
   const db = new (loadSqlite()).DatabaseSync(file);
   try {
@@ -1128,6 +1083,9 @@ var USAGE = `Usage: node cli.js <command>
   forget <directory>     remove what is stored of a directory and all below it; no file is touched
   model                  download the language model now
   status                 show what is stored
+
+"import" goes down to any depth. It passes over links and directories named
+${[...PRUNED].join(", ")}, and names what it cannot read.
 `;
 var REBUILD_WAIT_MS = 1e4;
 var IMPORT_SLICE_MS = 5e3;
@@ -1150,43 +1108,60 @@ function withStore(used, work) {
   }
 }
 var absolute = (path) => cleanPath(path.startsWith("/") ? path : `${process.cwd()}/${path}`);
-function isHandoffDirectory(dir) {
-  if (dir.endsWith("/handoffs") || dir === settings.handoffDir) return true;
+function hasIndex(dir) {
   try {
     return readFileSync5(join5(dir, "index.tsv"), "utf8").startsWith("date	modified	status	task	");
   } catch {
     return false;
   }
 }
-function isReadable(dir) {
-  let problem = "No such directory";
+var isMissing2 = (error) => ["ENOENT", "ENOTDIR"].includes(error.code ?? "");
+var isDirectory = (path) => {
   try {
-    if (statSync3(dir).isDirectory()) {
-      accessSync2(dir, constants2.R_OK | constants2.X_OK);
-      return true;
-    }
+    return statSync3(path).isDirectory();
   } catch (error) {
-    if (!["ENOENT", "ENOTDIR"].includes(error.code ?? "")) problem = "This directory cannot be read";
+    return !isMissing2(error);
   }
-  process.stderr.write(`${problem}: ${dir}
-`);
-  return false;
+};
+function handoffDirectories(root) {
+  const found = [];
+  const unreadable = [];
+  for (const left = [root]; left.length > 0; ) {
+    const dir = left.pop();
+    let entries;
+    try {
+      accessSync2(dir, constants2.R_OK | constants2.X_OK);
+      entries = readdirSync3(dir, { withFileTypes: true });
+    } catch (error) {
+      if (!isMissing2(error)) unreadable.push(dir);
+      continue;
+    }
+    const isMeant = dir === root && (dir.endsWith("/handoffs") || dir === settings.handoffDir);
+    const isIndexed = () => entries.some((entry) => entry.name === "index.tsv" && entry.isFile()) && hasIndex(dir);
+    if (isMeant || dir.endsWith(SUFFIX) || isIndexed()) found.push(dir);
+    for (const entry of entries) {
+      if (entry.isDirectory() && !PRUNED.has(entry.name)) left.push(join5(dir, entry.name));
+    }
+  }
+  return { found, unreadable };
 }
 function importDirectories(named) {
   const dirs = /* @__PURE__ */ new Set();
   const left = /* @__PURE__ */ new Set();
+  const leaveOut = (dir, problem) => {
+    if (!left.has(dir)) process.stderr.write(`${problem}: ${onLine(dir)}
+`);
+    left.add(dir);
+  };
   for (const dir of named.map(absolute)) {
-    if (!isReadable(dir)) {
-      left.add(dir);
+    if (!isDirectory(dir)) {
+      leaveOut(dir, "No such directory");
       continue;
     }
-    const scope = resolveScope({ ...settings, start: dir, handoffDir: void 0, agentDir: void 0, limited: true });
-    const found = isHandoffDirectory(dir) ? [dir] : sessionDirectories(scope, Infinity).dirs;
-    if (found.length === 0) say(`No handoff directory in ${dir}`);
-    for (const each of found) {
-      if (dirs.has(each) || left.has(each)) continue;
-      (each === dir || isReadable(each) ? dirs : left).add(each);
-    }
+    const { found, unreadable } = handoffDirectories(dir);
+    unreadable.forEach((each) => leaveOut(each, "This directory cannot be read"));
+    found.forEach((each) => dirs.add(each));
+    if (found.length === 0 && !left.has(dir)) say(`No handoff directory in ${onLine(dir)}`);
   }
   let stored = 0;
   for (let idle = 0; dirs.size > 0; ) {
@@ -1214,7 +1189,13 @@ function forgetDirectory(named) {
   const used = { ...settings, off: false };
   const removed = withStore(used, (db) => forget(db, dir));
   if (!removed) throw unavailable("busy", settings);
-  say(`${count(removed.handoffs, "handoff")} from ${count(removed.dirs, "directory", "directories")} forgotten. The files are untouched; a session that starts there stores them again.`);
+  if (removed.dirs === 0) {
+    say(`Nothing is stored of ${onLine(dir)} or below it. "status" lists the directories something is stored of.`);
+  } else {
+    say(`${count(removed.handoffs, "handoff")} from ${count(removed.dirs, "directory", "directories")} forgotten. The files are untouched; a session that starts there or writes a handoff there stores them again.`);
+    if (removed.elsewhere.length > 0) say("Among them, stored under another path of the same place:");
+    for (const each of removed.elsewhere) say(`  ${onLine(each)}`);
+  }
   let compacted = false;
   try {
     compacted = withStore(used, compact);
@@ -1235,8 +1216,8 @@ async function getModel() {
 function showStatus() {
   const used = { ...settings, off: false };
   if (settings.off) say("SEAMLESS_MEMORY=off: sessions here do not use the memory.");
-  say(`Data directory: ${settings.dataDir ?? "none"}`);
-  if (settings.dataDir !== void 0 && !existsSync4(join5(settings.dataDir, DATABASE_FILE))) {
+  say(`Data directory: ${settings.dataDir === void 0 ? "none" : onLine(settings.dataDir)}`);
+  if (settings.dataDir !== void 0 && !existsSync3(join5(settings.dataDir, DATABASE_FILE))) {
     const state = obstacle(settings.dataDir);
     if (state) throw unavailable(state, used);
     return say("Nothing is stored yet.");
@@ -1254,7 +1235,7 @@ function showStatus() {
     say("Directories:");
     for (const dir of knownDirectories(db)) {
       const files = number("SELECT count(*) AS n FROM handoff h JOIN dir d ON d.id = h.dir WHERE d.path = ?", dir);
-      say(`  ${dir}: ${files}${existsSync4(dir) ? "" : ", missing now"}`);
+      say(`  ${onLine(dir)}: ${files}${existsSync3(dir) ? "" : ", missing now"}`);
     }
   });
 }

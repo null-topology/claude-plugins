@@ -29293,7 +29293,7 @@ function startWorker(settings) {
 }
 
 // src/scope.ts
-import { existsSync as existsSync2, readdirSync as readdirSync2 } from "node:fs";
+import { existsSync as existsSync2, lstatSync as lstatSync2, readdirSync as readdirSync2 } from "node:fs";
 
 // src/settings.ts
 function cleanPath(path2) {
@@ -29308,6 +29308,7 @@ function cleanPath(path2) {
 function isWithin(path2, parent) {
   return path2 === parent || path2.startsWith(parent === "/" ? "/" : `${parent}/`);
 }
+var defaultDataDir = (home) => cleanPath(`${home}/.local/share/seamless`);
 function readSettings(env, start) {
   const home = env["HOME"] ?? "";
   const cleanStart = cleanPath(start.startsWith("/") ? start : `${process.cwd()}/${start}`);
@@ -29322,7 +29323,7 @@ function readSettings(env, start) {
     off: env["SEAMLESS_MEMORY"] === "off",
     home: cleanPath(home),
     start: cleanStart,
-    dataDir: resolve(env["SEAMLESS_DATA_DIR"], home) ?? (home === "" ? void 0 : cleanPath(`${home}/.local/share/seamless`)),
+    dataDir: resolve(env["SEAMLESS_DATA_DIR"], home) ?? (home === "" ? void 0 : defaultDataDir(home)),
     handoffDir: resolve(env["SEAMLESS_HANDOFF_DIR"], cleanStart),
     // handoff-paths.sh does not expand "~" here.
     agentDir: agentDir ? cleanPath(agentDir.startsWith("/") ? agentDir : `${cleanStart}/${agentDir}`) : void 0,
@@ -29374,11 +29375,12 @@ function groupOf(scope, dir) {
 }
 function sessionDirectories(scope, deadline) {
   const dirs = /* @__PURE__ */ new Set();
-  const add = (dir) => {
-    if (existsSync2(dir) && todayGroup(scope, dir) !== void 0) dirs.add(dir);
+  const add = (dir, isThere = existsSync2) => {
+    if (isThere(dir) && todayGroup(scope, dir) !== void 0) dirs.add(dir);
   };
   add(scope.location);
   if (scope.override !== void 0) return { dirs: [...dirs], complete: true };
+  add(scope.start === "/" ? SUFFIX : scope.start + SUFFIX);
   for (let above = scope.start; above !== "/" && above !== ""; ) {
     above = above.slice(0, above.lastIndexOf("/"));
     if (above === "" || above === scope.home) break;
@@ -29397,7 +29399,7 @@ function sessionDirectories(scope, deadline) {
       }
       for (const entry of entries) {
         if (!entry.isDirectory() || PRUNED.has(entry.name)) continue;
-        if (entry.name === ".seamless") add(parent + SUFFIX);
+        if (entry.name === ".seamless") add(parent + SUFFIX, isRealDirectory);
         deeper.push(`${parent}/${entry.name}`);
       }
     }
@@ -29405,13 +29407,20 @@ function sessionDirectories(scope, deadline) {
   }
   return { dirs: [...dirs], complete: true };
 }
+function isRealDirectory(dir) {
+  try {
+    return lstatSync2(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 // src/mcp/background.ts
 import { setTimeout as sleep2 } from "node:timers/promises";
 
 // src/store/sync.ts
 import { createHash as createHash2 } from "node:crypto";
-import { lstatSync as lstatSync2, readdirSync as readdirSync3, readFileSync as readFileSync3 } from "node:fs";
+import { lstatSync as lstatSync3, readdirSync as readdirSync3, readFileSync as readFileSync3, realpathSync } from "node:fs";
 
 // src/store/parse.ts
 var LAST_FENCE = 120;
@@ -29475,23 +29484,26 @@ function plainItem(text2) {
 }
 function flowItems(text2) {
   const items = [];
-  for (let rest = text2; ; ) {
-    const value2 = trim(rest);
+  const lastBracket = text2.lastIndexOf("]");
+  for (let start = 0; ; ) {
+    let first = start;
+    while (isBlank(text2[first])) first++;
     let item;
-    if (/^["']/.test(value2)) {
-      const quoted = unquote(value2);
+    if (text2[first] === '"' || text2[first] === "'") {
+      const quoted = unquote(text2.slice(first));
       if (!quoted) return void 0;
       item = quoted.value;
-      rest = quoted.rest;
+      start = text2.length - quoted.rest.length;
     }
-    const end = rest.search(/[,\]]/);
-    if (end < 0 || rest.indexOf("]", end) < 0) return void 0;
-    if (item === void 0) item = plainItem(rest.slice(0, end));
-    else if (!isRest(rest.slice(0, end))) item = "";
+    let end = start;
+    while (end < text2.length && text2[end] !== "," && text2[end] !== "]") end++;
+    if (lastBracket < end) return void 0;
+    const between = text2.slice(start, end);
+    if (item === void 0) item = plainItem(between);
+    else if (!isRest(between)) item = "";
     items.push(item);
-    const last = rest[end] === "]";
-    rest = rest.slice(end + 1);
-    if (last) return isRest(rest) ? items : void 0;
+    start = end + 1;
+    if (text2[end] === "]") return isRest(text2.slice(start)) ? items : void 0;
   }
 }
 function dayOf(text2) {
@@ -29605,7 +29617,7 @@ var handoffFiles = (dir) => readdirSync3(dir, { withFileTypes: true }).filter((e
 var isMissing = (error62) => ["ENOENT", "ENOTDIR"].includes(error62.code ?? "");
 function regularFile(path2) {
   try {
-    const stats = lstatSync2(path2);
+    const stats = lstatSync3(path2);
     return stats.isFile() ? stats : void 0;
   } catch (error62) {
     if (isMissing(error62)) return void 0;
@@ -29755,7 +29767,7 @@ function knownDirectories(db) {
 }
 function looksTheSame(path2, row) {
   try {
-    const stats = lstatSync2(path2);
+    const stats = lstatSync3(path2);
     return stats.size === row.size && stats.mtimeMs === row.mtime;
   } catch {
     return false;
@@ -31775,6 +31787,10 @@ function quote(text2) {
   if (line.length <= MAX_QUOTE) return line;
   return `${line.slice(0, MAX_QUOTE - 1).replace(new RegExp("\\p{Cs}$", "u"), "")}…`;
 }
+function taskName(name) {
+  const line = quote(name);
+  return /^[\p{L}\p{Nd} ._-]+$/u.test(line) ? line : `"${line.replaceAll('"', "'")}"`;
+}
 var entryOf = (db, hit, query, withCloseness) => ({ dir: hit.task.dir, lines: linesOf(db, hit, query, withCloseness) });
 function layOut(entries, maxChars) {
   let text2 = "";
@@ -31799,13 +31815,13 @@ function layOut(entries, maxChars) {
   return { text: text2, shown, left };
 }
 var projectOf = (dir) => dir.replace(/\/\.seamless\/handoffs$/, "") || "/";
-var onLine = (path2) => withoutTags(path2.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, "�"));
+var onLine = (path2) => withoutTags(path2.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "�"));
 var fileLine = (file2, ...more) => `${[quote(file2.date) || "no date", quote(file2.status) || "no status", ...more].join(", ")}: ${onLine(file2.path)}`;
 function linesOf(db, hit, query, withCloseness) {
   const { task, closeness } = hit;
   const file2 = hit.closest ?? hit.file;
   const more = withCloseness && closeness !== void 0 ? [`closeness ${closeness.toFixed(2)}`] : [];
-  const lines = [`- ${quote(task.name)}, ${fileLine(file2, ...more)}`];
+  const lines = [`- ${taskName(task.name)}, ${fileLine(file2, ...more)}`];
   const newest = task.files[0];
   if (newest !== file2) lines.push(`  newest file, ${fileLine(newest)}`);
   const said = /* @__PURE__ */ new Set();
@@ -31830,13 +31846,17 @@ function linesOf(db, hit, query, withCloseness) {
 function nearestSentences(db, file2, query) {
   const { sentences: sentences2, vectors } = sentenceReader(db)(file2.id);
   const asked = queryVectors(query);
-  const near = vectors.length > 0 && asked.length > 0 ? vectors.map((vector) => Math.max(...asked.map((other) => cosine(vector, other)))) : sharedWords(sentences2.map(({ text: text2 }) => text2), Object.values(query.lists).flat().join("\n"));
+  const near = vectors.length > 0 && asked.length > 0 ? vectors.map((vector) => asked.reduce((most, other) => Math.max(most, cosine(vector, other)), -Infinity)) : sharedWords(sentences2.map(({ text: text2 }) => text2), Object.values(query.lists).flat().join("\n"));
   return sentences2.map((sentence2, i) => ({ sentence: sentence2, near: near[i] })).sort((a, b) => b.near - a.near).map(({ sentence: sentence2 }) => sentence2);
 }
 
 // src/store/explain.ts
+function variableFor({ dataDir, home }) {
+  if (dataDir === void 0 || dataDir === defaultDataDir(home)) return "";
+  return `SEAMLESS_DATA_DIR="${dataDir.replace(/["$`\\]/g, "\\$&")}" `;
+}
 function explain(state, settings, cli) {
-  const command = `node "${cli}" rebuild`;
+  const command = `${variableFor(settings)}node "${cli}" rebuild`;
   switch (state) {
     case "off":
       return "SEAMLESS_MEMORY=off switches it off";
@@ -31860,7 +31880,7 @@ function explain(state, settings, cli) {
 }
 
 // src/mcp/answers.ts
-import { realpathSync } from "node:fs";
+import { realpathSync as realpathSync2 } from "node:fs";
 import { basename, dirname as dirname2, join as join5 } from "node:path";
 
 // src/search/tasks.ts
@@ -32024,12 +32044,12 @@ function closenessOf(db, ids, vectors) {
 }
 
 // src/mcp/section.ts
-import { lstatSync as lstatSync3, readFileSync as readFileSync4 } from "node:fs";
+import { lstatSync as lstatSync4, readFileSync as readFileSync4 } from "node:fs";
 var LAST_FENCE2 = 120;
 function bestLine(path2, query) {
   let content;
   try {
-    if (!lstatSync3(path2).isFile()) return void 0;
+    if (!lstatSync4(path2).isFile()) return void 0;
     content = readFileSync4(path2, "utf8");
   } catch {
     return void 0;
@@ -32121,7 +32141,7 @@ function search(db, scope, args, vector) {
     ],
     entries: entriesOf(byGroup(found), limit2, ({ task, file: file2 }) => ({
       dir: task.dir,
-      lines: [`- ${quote(task.name)}, ${fileLine(file2)}`, ...newestLine(task, file2), ...summaryLine(file2)]
+      lines: [`- ${taskName(task.name)}, ${fileLine(file2)}`, ...newestLine(task, file2), ...summaryLine(file2)]
     })),
     total: found.length,
     foot: (left) => notShown(left, "Narrow the filters or raise `limit`.")
@@ -32152,7 +32172,7 @@ function history(db, scope, path2) {
   });
   return compose({
     head: [
-      `History of ${quote(name)}: ${count(files.length, "file")}, newest first. A decision or finding stands under the newest file that has it. ${DATED}`
+      `History of ${taskName(name)}: ${count(files.length, "file")}, newest first. A decision or finding stands under the newest file that has it. ${DATED}`
     ],
     entries: /* @__PURE__ */ new Map([[group, entries]]),
     total: files.length,
@@ -32173,7 +32193,7 @@ function unfinished(db, scope, args) {
     entries: entriesOf(next, limit2, ({ task, days }) => {
       const newest = task.files[0];
       const age = days === void 0 ? [] : [`untouched for ${count(days, "day")}`];
-      return { dir: task.dir, lines: [`- ${quote(task.name)}, ${fileLine(newest, ...age)}`, ...summaryLine(newest)] };
+      return { dir: task.dir, lines: [`- ${taskName(task.name)}, ${fileLine(newest, ...age)}`, ...summaryLine(newest)] };
     }),
     total,
     foot: (left, each) => notShown(left, `The same call with \`skip: ${skip + each}\` shows the next ones.`)
@@ -32185,8 +32205,8 @@ function taskOf(db, scope, path2) {
   const dir = dirname2(clean);
   if (task || groupOf(scope, dir) === void 0) return task;
   try {
-    const target = realpathSync(clean);
-    return dirname2(target) === realpathSync(dir) ? taskAt(db, scope, join5(dir, basename(target))) : void 0;
+    const target = realpathSync2(clean);
+    return dirname2(target) === realpathSync2(dir) ? taskAt(db, scope, join5(dir, basename(target))) : void 0;
   } catch {
     return void 0;
   }
@@ -32209,7 +32229,7 @@ function foundEntry(db, { task, file: best, closest, closeness }, query) {
   };
   const { file: file2, lines } = matchIn((candidate) => matchingLine(candidate, query)) ?? matchIn((candidate) => matchingSentence(db, candidate, query)) ?? withoutMatch(closest ?? best, closest !== void 0);
   const near = file2 === closest ? [`closeness ${closeness.toFixed(2)}`] : [];
-  return { dir: task.dir, lines: [`- ${quote(task.name)}, ${fileLine(file2, ...near)}`, ...newestLine(task, file2), ...lines] };
+  return { dir: task.dir, lines: [`- ${taskName(task.name)}, ${fileLine(file2, ...near)}`, ...newestLine(task, file2), ...lines] };
 }
 function matchingLine({ path: path2 }, query) {
   const place = bestLine(path2, query);
@@ -32220,7 +32240,7 @@ function matchingLine({ path: path2 }, query) {
 function matchingSentence(db, { id }, query) {
   const { sentences: sentences2 } = sentenceReader(db)(id);
   const shared = sharedWords(sentences2.map(({ text: text3 }) => text3), query);
-  const most = Math.max(0, ...shared);
+  const most = shared.reduce((highest, one) => Math.max(highest, one), 0);
   if (most === 0) return void 0;
   const { label, text: text2 } = sentences2[shared.indexOf(most)];
   return `  ${label} that is not in the file itself: ${quote(text2)}`;

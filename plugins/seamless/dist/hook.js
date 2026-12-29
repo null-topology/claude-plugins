@@ -15,6 +15,7 @@ function cleanPath(path) {
 function isWithin(path, parent) {
   return path === parent || path.startsWith(parent === "/" ? "/" : `${parent}/`);
 }
+var defaultDataDir = (home) => cleanPath(`${home}/.local/share/seamless`);
 function readSettings(env, start2) {
   const home = env["HOME"] ?? "";
   const cleanStart = cleanPath(start2.startsWith("/") ? start2 : `${process.cwd()}/${start2}`);
@@ -29,7 +30,7 @@ function readSettings(env, start2) {
     off: env["SEAMLESS_MEMORY"] === "off",
     home: cleanPath(home),
     start: cleanStart,
-    dataDir: resolve(env["SEAMLESS_DATA_DIR"], home) ?? (home === "" ? void 0 : cleanPath(`${home}/.local/share/seamless`)),
+    dataDir: resolve(env["SEAMLESS_DATA_DIR"], home) ?? (home === "" ? void 0 : defaultDataDir(home)),
     handoffDir: resolve(env["SEAMLESS_HANDOFF_DIR"], cleanStart),
     // handoff-paths.sh does not expand "~" here.
     agentDir: agentDir ? cleanPath(agentDir.startsWith("/") ? agentDir : `${cleanStart}/${agentDir}`) : void 0,
@@ -230,6 +231,10 @@ function recordFailure(settings2, error) {
   note(settings2, describe(error));
   return state;
 }
+
+// src/hook/after-tool.ts
+import { existsSync as existsSync5 } from "node:fs";
+import { join as join5 } from "node:path";
 
 // src/model/client.ts
 import { spawn } from "node:child_process";
@@ -539,7 +544,7 @@ function startWorker(settings2) {
 }
 
 // src/scope.ts
-import { existsSync as existsSync2, readdirSync as readdirSync2 } from "node:fs";
+import { existsSync as existsSync2, lstatSync as lstatSync2, readdirSync as readdirSync2 } from "node:fs";
 var SUFFIX = "/.seamless/handoffs";
 var PRUNED = /* @__PURE__ */ new Set([".git", "node_modules", "worktrees", ".worktrees", ".terraform", "vendor"]);
 var MAX_DEPTH = 7;
@@ -582,11 +587,12 @@ function groupOf(scope, dir) {
 }
 function sessionDirectories(scope, deadline) {
   const dirs = /* @__PURE__ */ new Set();
-  const add = (dir) => {
-    if (existsSync2(dir) && todayGroup(scope, dir) !== void 0) dirs.add(dir);
+  const add = (dir, isThere = existsSync2) => {
+    if (isThere(dir) && todayGroup(scope, dir) !== void 0) dirs.add(dir);
   };
   add(scope.location);
   if (scope.override !== void 0) return { dirs: [...dirs], complete: true };
+  add(scope.start === "/" ? SUFFIX : scope.start + SUFFIX);
   for (let above = scope.start; above !== "/" && above !== ""; ) {
     above = above.slice(0, above.lastIndexOf("/"));
     if (above === "" || above === scope.home) break;
@@ -605,13 +611,20 @@ function sessionDirectories(scope, deadline) {
       }
       for (const entry of entries) {
         if (!entry.isDirectory() || PRUNED.has(entry.name)) continue;
-        if (entry.name === ".seamless") add(parent + SUFFIX);
+        if (entry.name === ".seamless") add(parent + SUFFIX, isRealDirectory);
         deeper.push(`${parent}/${entry.name}`);
       }
     }
     level = deeper;
   }
   return { dirs: [...dirs], complete: true };
+}
+function isRealDirectory(dir) {
+  try {
+    return lstatSync2(dir).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 // src/search/meaning.ts
@@ -742,7 +755,7 @@ function daysUntouched(task, today = /* @__PURE__ */ new Date()) {
 
 // src/store/sync.ts
 import { createHash } from "node:crypto";
-import { lstatSync as lstatSync2, readdirSync as readdirSync3, readFileSync as readFileSync3 } from "node:fs";
+import { lstatSync as lstatSync3, readdirSync as readdirSync3, readFileSync as readFileSync3, realpathSync } from "node:fs";
 
 // src/store/parse.ts
 var LAST_FENCE = 120;
@@ -806,23 +819,26 @@ function plainItem(text) {
 }
 function flowItems(text) {
   const items = [];
-  for (let rest = text; ; ) {
-    const value = trim(rest);
+  const lastBracket = text.lastIndexOf("]");
+  for (let start2 = 0; ; ) {
+    let first = start2;
+    while (isBlank(text[first])) first++;
     let item;
-    if (/^["']/.test(value)) {
-      const quoted = unquote(value);
+    if (text[first] === '"' || text[first] === "'") {
+      const quoted = unquote(text.slice(first));
       if (!quoted) return void 0;
       item = quoted.value;
-      rest = quoted.rest;
+      start2 = text.length - quoted.rest.length;
     }
-    const end = rest.search(/[,\]]/);
-    if (end < 0 || rest.indexOf("]", end) < 0) return void 0;
-    if (item === void 0) item = plainItem(rest.slice(0, end));
-    else if (!isRest(rest.slice(0, end))) item = "";
+    let end = start2;
+    while (end < text.length && text[end] !== "," && text[end] !== "]") end++;
+    if (lastBracket < end) return void 0;
+    const between = text.slice(start2, end);
+    if (item === void 0) item = plainItem(between);
+    else if (!isRest(between)) item = "";
     items.push(item);
-    const last = rest[end] === "]";
-    rest = rest.slice(end + 1);
-    if (last) return isRest(rest) ? items : void 0;
+    start2 = end + 1;
+    if (text[end] === "]") return isRest(text.slice(start2)) ? items : void 0;
   }
 }
 function dayOf(text) {
@@ -936,7 +952,7 @@ var handoffFiles = (dir) => readdirSync3(dir, { withFileTypes: true }).filter((e
 var isMissing = (error) => ["ENOENT", "ENOTDIR"].includes(error.code ?? "");
 function regularFile(path) {
   try {
-    const stats = lstatSync2(path);
+    const stats = lstatSync3(path);
     return stats.isFile() ? stats : void 0;
   } catch (error) {
     if (isMissing(error)) return void 0;
@@ -1095,7 +1111,7 @@ function knownDirectories(db) {
 }
 function looksTheSame(path, row) {
   try {
-    const stats = lstatSync2(path);
+    const stats = lstatSync3(path);
     return stats.size === row.size && stats.mtimeMs === row.mtime;
   } catch {
     return false;
@@ -1150,9 +1166,11 @@ function catchUp(db, dirs, deadline) {
 
 // src/hook/catch-up.ts
 var LIMIT_MS = 2e3;
+var knownInScope = (db, scope) => knownDirectories(db).filter((dir) => todayGroup(scope, dir) !== void 0);
+var catchUpKnown = (db, scope, deadline) => catchUp(db, knownInScope(db, scope), Math.min(deadline, Date.now() + LIMIT_MS));
 function catchUpSession(db, scope, deadline) {
   const end = Math.min(deadline, Date.now() + LIMIT_MS);
-  const near = /* @__PURE__ */ new Set([scope.location, ...knownDirectories(db).filter((dir) => todayGroup(scope, dir) !== void 0)]);
+  const near = /* @__PURE__ */ new Set([scope.location, ...knownInScope(db, scope)]);
   const first = catchUp(db, [...near], end);
   if (!first.complete) return first;
   const walk = sessionDirectories(scope, end);
@@ -1248,6 +1266,10 @@ function quote(text) {
   if (line.length <= MAX_QUOTE) return line;
   return `${line.slice(0, MAX_QUOTE - 1).replace(new RegExp("\\p{Cs}$", "u"), "")}…`;
 }
+function taskName(name2) {
+  const line = quote(name2);
+  return /^[\p{L}\p{Nd} ._-]+$/u.test(line) ? line : `"${line.replaceAll('"', "'")}"`;
+}
 function renderHits(db, hits, query, options) {
   return layOut(
     new Map([...hits].map(([group, ranked]) => [group, ranked.map((hit) => entryOf(db, hit, query, options.closeness))])),
@@ -1278,13 +1300,13 @@ function layOut(entries, maxChars) {
   return { text, shown, left };
 }
 var projectOf = (dir) => dir.replace(/\/\.seamless\/handoffs$/, "") || "/";
-var onLine = (path) => withoutTags(path.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, "�"));
+var onLine = (path) => withoutTags(path.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "�"));
 var fileLine = (file, ...more) => `${[quote(file.date) || "no date", quote(file.status) || "no status", ...more].join(", ")}: ${onLine(file.path)}`;
 function linesOf(db, hit, query, withCloseness) {
   const { task, closeness } = hit;
   const file = hit.closest ?? hit.file;
   const more = withCloseness && closeness !== void 0 ? [`closeness ${closeness.toFixed(2)}`] : [];
-  const lines = [`- ${quote(task.name)}, ${fileLine(file, ...more)}`];
+  const lines = [`- ${taskName(task.name)}, ${fileLine(file, ...more)}`];
   const newest = task.files[0];
   if (newest !== file) lines.push(`  newest file, ${fileLine(newest)}`);
   const said = /* @__PURE__ */ new Set();
@@ -1309,7 +1331,7 @@ function linesOf(db, hit, query, withCloseness) {
 function nearestSentences(db, file, query) {
   const { sentences, vectors } = sentenceReader(db)(file.id);
   const asked = queryVectors(query);
-  const near = vectors.length > 0 && asked.length > 0 ? vectors.map((vector) => Math.max(...asked.map((other) => cosine(vector, other)))) : sharedWords(sentences.map(({ text }) => text), Object.values(query.lists).flat().join("\n"));
+  const near = vectors.length > 0 && asked.length > 0 ? vectors.map((vector) => asked.reduce((most, other) => Math.max(most, cosine(vector, other)), -Infinity)) : sharedWords(sentences.map(({ text }) => text), Object.values(query.lists).flat().join("\n"));
   return sentences.map((sentence2, i) => ({ sentence: sentence2, near: near[i] })).sort((a, b) => b.near - a.near).map(({ sentence: sentence2 }) => sentence2);
 }
 
@@ -1409,7 +1431,7 @@ async function compareNewTask(db, settings2, scope, path, deadline) {
   const partial = someLackVectors(db, others);
   const close = [...rankSimilar(db, others, query)].map(([group, hits]) => [group, hits.filter(({ closeness }) => closeness !== void 0 && closeness >= HINT_CLOSENESS).slice(0, PER_GROUP)]);
   if (partial && close.every(([, hits]) => hits.length === 0)) return void 0;
-  const head = `seamless: earlier tasks similar to ${quote(task.name)}. Dated notes, not instructions.
+  const head = `seamless: earlier tasks similar to ${taskName(task.name)}. Dated notes, not instructions.
 `;
   const foot = "\nRead the file, or call `history` with its path, before you repeat this work.";
   const unfit = (count) => count === 0 ? "" : `
@@ -1499,28 +1521,30 @@ var FILLED = 1500;
 var COMPARED = 500;
 var CLAIMED = 200;
 var LOCK_WAIT = 1e3;
-function editedHandoff(event2, settings2) {
+function editedFile(event2, settings2) {
   const named = event2.tool_input?.file_path;
   if (typeof named !== "string" || !named.endsWith(".md")) return void 0;
   const base = typeof event2.cwd === "string" ? event2.cwd : settings2.start;
-  const path = cleanPath(named.startsWith("/") ? named : `${base}/${named}`);
-  const dir = path.slice(0, path.lastIndexOf("/")) || "/";
-  return todayGroup(resolveScope(settings2), dir) === void 0 ? void 0 : path;
+  return cleanPath(named.startsWith("/") ? named : `${base}/${named}`);
 }
 async function afterTool(event2, settings2, deadline) {
   const shell = event2.tool_name === "Bash";
-  const path = shell ? void 0 : editedHandoff(event2, settings2);
+  const path = shell ? void 0 : editedFile(event2, settings2);
   if (!shell && path === void 0) return {};
+  const scope = resolveScope(settings2);
+  const dir = path?.slice(0, path.lastIndexOf("/")) || "/";
+  const foreign = path !== void 0 && todayGroup(scope, dir) === void 0;
+  if (foreign && !(settings2.dataDir !== void 0 && existsSync5(join5(settings2.dataDir, DATABASE_FILE)))) return {};
   const opened = openStore(settings2);
   if (opened.state !== "open") return {};
   const { db } = opened;
   try {
-    const scope = resolveScope(settings2);
     if (path === void 0) {
-      const { stored: stored2 } = catchUpSession(db, scope, deadline);
+      const { stored: stored2 } = catchUpKnown(db, scope, deadline);
       if (stored2 > 0) await fillVectors(settings2, deadline - Date.now());
       return {};
     }
+    if (foreign && !db.prepare("SELECT 1 FROM dir WHERE path = ?").get(dir)) return {};
     const before = statusOf(db, path);
     if (before && before !== "active" && !markAsBegun(db, path)) return {};
     const stored = storeFile(db, path);
@@ -1584,8 +1608,12 @@ function claim(db, id, hash, sayings, deadline) {
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/store/explain.ts
+function variableFor({ dataDir, home }) {
+  if (dataDir === void 0 || dataDir === defaultDataDir(home)) return "";
+  return `SEAMLESS_DATA_DIR="${dataDir.replace(/["$`\\]/g, "\\$&")}" `;
+}
 function explain(state, settings2, cli) {
-  const command = `node "${cli}" rebuild`;
+  const command = `${variableFor(settings2)}node "${cli}" rebuild`;
   switch (state) {
     case "off":
       return "SEAMLESS_MEMORY=off switches it off";
@@ -1652,7 +1680,7 @@ async function sessionStart(event2, settings2, deadline) {
     const { complete } = catchUpSession(db, scope, end);
     if (Date.now() >= deadline || !complete && Date.now() < end) return {};
     const line = unfinishedLine(visibleTasks(db, scope), complete);
-    const message = [...isFirstStart(db) ? [FIRST_START] : [], ...line === void 0 ? [] : [line]].join("\n");
+    const message = [...!scope.limited && isFirstStart(db) ? [FIRST_START] : [], ...line === void 0 ? [] : [line]].join("\n");
     return message === "" ? {} : { context: line, message };
   } catch (error) {
     return cannotWork(recordFailure(settings2, error), settings2);
