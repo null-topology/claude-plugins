@@ -1,11 +1,11 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATABASE_FILE } from '../../src/store/schema.ts';
 import { all, openDatabase, put, settingsIn } from '../store/support.ts';
 import { commandsWithoutNode, installPlugin, run, SYSTEM_PATH, type Result } from './plugin.ts';
-import { QUIET, Session, silent, started } from './session.ts';
+import { QUIET, Session, silent, started, told } from './session.ts';
 
 const plugin = await installPlugin();
 
@@ -40,17 +40,65 @@ describe('storing', () => {
     assert.deepEqual(session.stored(), ['p/sub/.seamless/handoffs/a.md']);
   });
 
-  test('a shell command that names handoffs brings all directories of the session in line', async () => {
+  test('a write in another project counts once the database knows its directory', async () => {
+    const session = new Session(plugin);
+    const [known, unknown] = ['q', 'r'].map((name) => join(session.home, name, '.seamless/handoffs'));
+    put(join(known!, 'a.md'), QUIET);
+    assert.equal((await session.cli('import', known!)).code, 0);
+    silent(await session.write(join(known!, 'a.md'), QUIET.replace('03-04', '03-05')));
+    silent(await session.write(join(known!, 'b.md')));
+    silent(await session.write(join(unknown!, 'a.md')));
+    assert.deepEqual(session.stored(), ['q/.seamless/handoffs/a.md', 'q/.seamless/handoffs/b.md']);
+    assert.deepEqual(session.database((db) => all(db, "SELECT date FROM handoff WHERE file = 'a.md'")), [{ date: '2026-03-05' }]);
+  });
+
+  test('a session is told nothing of a written handoff it may not see', async () => {
+    const written = QUIET.replace('frozen', 'active').replace('standing: true\n', '');
+    for (const [env, says] of [[{}, /Missing: subject, need, work\./], [{ SEAMLESS_ANCESTORS: '0' }, /^$/]] as const) {
+      const session = new Session(plugin, env);
+      const path = put(join(session.home, 'q/.seamless/handoffs/a.md'), QUIET);
+      assert.equal((await session.cli('import', join(session.home, 'q'))).code, 0);
+      assert.match(told(await session.write(path, written)), says);
+      assert.deepEqual(session.database((db) => all(db, 'SELECT status FROM handoff')), [{ status: 'active' }]);
+    }
+  });
+
+  test('a shell command that names handoffs brings the known directories of the session in line', async () => {
     const session = new Session(plugin);
     put(join(session.dir, 'a.md'), QUIET);
     put(join(session.project, 'sub/.seamless/handoffs/b.md'), QUIET);
     silent(await session.shell('ls'));
     assert.ok(!existsSync(session.dataDir));
-    silent(await session.shell('mv x .seamless/handoffs/a.md'));
-    assert.deepEqual(session.stored(), ['p/.seamless/handoffs/a.md', 'p/sub/.seamless/handoffs/b.md']);
+    introduces(await session.start());
+    put(join(session.dir, 'c.md'), QUIET);
+    put(join(session.project, 'sub/.seamless/handoffs/b.md'), QUIET.replace('frozen', 'done'));
+    put(join(session.project, 'new/.seamless/handoffs/d.md'), QUIET);
+    silent(await session.shell('mv x .seamless/handoffs/c.md'));
+    assert.deepEqual(session.stored(), ['p/.seamless/handoffs/a.md', 'p/.seamless/handoffs/c.md', 'p/sub/.seamless/handoffs/b.md']);
+    assert.deepEqual(session.database((db) => all(db, "SELECT status FROM handoff WHERE file = 'b.md'")), [{ status: 'done' }]);
     rmSync(join(session.dir, 'a.md'));
     silent(await session.shell('rm .seamless/handoffs/a.md'));
-    assert.deepEqual(session.stored(), ['p/sub/.seamless/handoffs/b.md']);
+    assert.deepEqual(session.stored(), ['p/.seamless/handoffs/c.md', 'p/sub/.seamless/handoffs/b.md']);
+  });
+
+  test('the hook after the command that forgets a directory does not bring it back', async () => {
+    // The session's own directory, one below it and one of another project.
+    for (const project of ['p', 'p/sub', 'q']) {
+      for (const count of [0, 1, 2]) {
+        const session = new Session(plugin);
+        const dir = join(session.home, project, '.seamless/handoffs');
+        mkdirSync(dir, { recursive: true });
+        for (let i = 0; i < count; i++) put(join(dir, `${i}.md`), QUIET);
+        assert.equal((await session.cli('import', dir)).code, 0);
+        introduces(await session.start());
+        assert.equal(session.stored().length, count);
+        assert.equal((await session.cli('forget', dir)).code, 0);
+        silent(await session.shell(`node "${join(plugin, 'dist/cli.js')}" forget ${dir}`));
+        for (const table of ['handoff', 'dir', 'sentence', 'page', 'brief']) {
+          assert.deepEqual(session.database((db) => all(db, `SELECT count(*) AS n FROM ${table}`)), [{ n: 0 }], `${project} ${count} ${table}`);
+        }
+      }
+    }
   });
 
   test('a directory of SEAMLESS_HANDOFF_DIR is recognized by its path', async () => {
@@ -262,7 +310,9 @@ describe('when something is missing or broken', () => {
     const asked = (): number[] =>
       existsSync(join(session.home, 'asked')) ? readFileSync(join(session.home, 'asked'), 'utf8').trim().split('\n').map(Number) : [];
     put(join(session.dir, 'a.md'), QUIET);
-    silent(await session.shell('touch .seamless/handoffs/a.md'));
+    introduces(await session.start());
+    put(join(session.dir, 'a.md'), QUIET.replace('frozen', 'done'));
+    silent(await session.shell('mv x .seamless/handoffs/a.md'));
     assert.equal(asked().length, 1);
     silent(await session.shell('ls .seamless/handoffs'));
     assert.equal(asked().length, 1, 'nothing changed');

@@ -3,6 +3,8 @@
  * an edit it also tells the session what the file lacks and which earlier tasks resemble it.
  */
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { HandoffRow } from '../contract.ts';
 import { fillVectors } from '../model/client.ts';
 import { resolveScope, todayGroup, type Scope } from '../scope.ts';
@@ -10,10 +12,11 @@ import { sentenceReader } from '../search/meaning.ts';
 import { taskAt } from '../search/tasks.ts';
 import { cleanPath, type Settings } from '../settings.ts';
 import { recordFailure } from '../store/directory.ts';
+import { DATABASE_FILE } from '../store/schema.ts';
 import type { DatabaseSync } from '../store/sqlite.ts';
 import { openStore, write } from '../store/store.ts';
 import { storeFile } from '../store/sync.ts';
-import { catchUpSession } from './catch-up.ts';
+import { catchUpKnown } from './catch-up.ts';
 import { compareNewTask, isNewTask, isRecent } from './hint.ts';
 import { fieldsNote, outcomeNote } from './notes.ts';
 import type { HookEvent, HookOutput } from './output.ts';
@@ -28,32 +31,36 @@ const CLAIMED = 200;
 /** The longest wait for that lock. */
 const LOCK_WAIT = 1000;
 
-/** The handoff an edit went to, when the session's scope has it. */
-function editedHandoff(event: HookEvent, settings: Settings): string | undefined {
+/** The Markdown file an edit went to. */
+function editedFile(event: HookEvent, settings: Settings): string | undefined {
   const named = event.tool_input?.file_path;
   if (typeof named !== 'string' || !named.endsWith('.md')) return undefined;
   const base = typeof event.cwd === 'string' ? event.cwd : settings.start;
-  const path = cleanPath(named.startsWith('/') ? named : `${base}/${named}`);
-  const dir = path.slice(0, path.lastIndexOf('/')) || '/';
-  return todayGroup(resolveScope(settings), dir) === undefined ? undefined : path;
+  return cleanPath(named.startsWith('/') ? named : `${base}/${named}`);
 }
 
 export async function afterTool(event: HookEvent, settings: Settings, deadline: number): Promise<HookOutput> {
   // A command is not parsed: it may have touched any of the session's directories.
   const shell = event.tool_name === 'Bash';
-  const path = shell ? undefined : editedHandoff(event, settings);
+  const path = shell ? undefined : editedFile(event, settings);
   if (!shell && path === undefined) return {};
+  const scope = resolveScope(settings);
+  const dir = path?.slice(0, path.lastIndexOf('/')) || '/';
+  const foreign = path !== undefined && todayGroup(scope, dir) === undefined;
+  // Opening the database would make it, and an empty one knows no directory.
+  if (foreign && !(settings.dataDir !== undefined && existsSync(join(settings.dataDir, DATABASE_FILE)))) return {};
 
   const opened = openStore(settings);
   if (opened.state !== 'open') return {};
   const { db } = opened;
   try {
-    const scope = resolveScope(settings);
     if (path === undefined) {
-      const { stored } = catchUpSession(db, scope, deadline);
+      const { stored } = catchUpKnown(db, scope, deadline);
       if (stored > 0) await fillVectors(settings, deadline - Date.now());
       return {};
     }
+    // A task of another project may be closed from here. A directory nobody works in is left alone.
+    if (foreign && !db.prepare('SELECT 1 FROM dir WHERE path = ?').get(dir)) return {};
     const before = statusOf(db, path);
     if (before && before !== 'active' && !markAsBegun(db, path)) return {};
     const stored = storeFile(db, path);

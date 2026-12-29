@@ -6,13 +6,25 @@ import { catchUp, knownDirectories } from '../store/sync.ts';
 
 export const LIMIT_MS = 2000;
 
+/** The directories of the session's scope the database knows. */
+const knownInScope = (db: DatabaseSync, scope: Scope): string[] =>
+  knownDirectories(db).filter((dir) => todayGroup(scope, dir) !== undefined);
+
 /**
- * Compares the directories the session sees with the database, for at most two seconds. Those the
- * database knows come first: they need no walk, and in a large tree the walk may take all the time.
+ * After a shell command: compares the session's directories the database knows with it, for at most
+ * two seconds. No others, or the hook after `forget` would bring back what that command removed.
+ */
+export const catchUpKnown = (db: DatabaseSync, scope: Scope, deadline: number): { complete: boolean; stored: number } =>
+  catchUp(db, knownInScope(db, scope), Math.min(deadline, Date.now() + LIMIT_MS));
+
+/**
+ * At the start: compares the directories the session sees with the database, for at most two seconds.
+ * Those the database knows come first: they need no walk, and in a large tree the walk may take all
+ * the time.
  */
 export function catchUpSession(db: DatabaseSync, scope: Scope, deadline: number): { complete: boolean; stored: number } {
   const end = Math.min(deadline, Date.now() + LIMIT_MS);
-  const near = new Set([scope.location, ...knownDirectories(db).filter((dir) => todayGroup(scope, dir) !== undefined)]);
+  const near = new Set([scope.location, ...knownInScope(db, scope)]);
   const first = catchUp(db, [...near], end);
   if (!first.complete) return first;
   const walk = sessionDirectories(scope, end);

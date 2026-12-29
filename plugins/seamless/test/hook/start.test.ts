@@ -22,6 +22,14 @@ describe('the first start', () => {
     silent(await session.start('clear'));
   });
 
+  test('is left by a session that sees its own project only to the first one that sees all', async () => {
+    const session = new Session(plugin, { SEAMLESS_ANCESTORS: '0' });
+    silent(await session.start());
+    delete session.env['SEAMLESS_ANCESTORS'];
+    assert.equal(started(await session.start()).first, true);
+    silent(await session.start());
+  });
+
   test('is announced also when a tool call made the database', async () => {
     const session = new Session(plugin);
     silent(await session.write(join(session.dir, 'a.md')));

@@ -1,6 +1,7 @@
 /**
  * At startup and after /clear: compares the session's handoff directories with the database, counts
- * the tasks nobody has closed and, once on a system, introduces the memory.
+ * the tasks nobody has closed and, once on a system, introduces the memory to a session that sees all
+ * projects.
  */
 
 import { fileURLToPath } from 'node:url';
@@ -46,8 +47,9 @@ export async function sessionStart(event: HookEvent, settings: Settings, deadlin
     // Ended before its time, it met a lock; the next start catches up and counts.
     if (Date.now() >= deadline || (!complete && Date.now() < end)) return {};
     const line = unfinishedLine(visibleTasks(db, scope), complete);
-    // Last: whatever fails before leaves the introduction to the next start.
-    const message = [...(isFirstStart(db) ? [FIRST_START] : []), ...(line === undefined ? [] : [line])].join('\n');
+    // Last: whatever fails before leaves the introduction to the next start. So does a session that is
+    // limited to its own project, for which it would not be true.
+    const message = [...(!scope.limited && isFirstStart(db) ? [FIRST_START] : []), ...(line === undefined ? [] : [line])].join('\n');
     return message === '' ? {} : { context: line, message };
   } catch (error) {
     return cannotWork(recordFailure(settings, error), settings);
