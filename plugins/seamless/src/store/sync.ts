@@ -1,7 +1,7 @@
 /** Brings the database in line with the handoff files. */
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync, type Stats } from 'node:fs';
 import { LABELS, type Handoff, type Lists } from '../contract.ts';
 import { cleanPath, isWithin } from '../settings.ts';
 import { isBusy } from './directory.ts';
@@ -224,14 +224,36 @@ function isGone(dir: string, file: string): boolean {
   }
 }
 
+/** Where `path` leads, links resolved and in the letter case of the disk; undefined when it is not there. */
+function realPath(path: string): string | undefined {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return undefined;
+  }
+}
+
+export interface Forgotten {
+  readonly dirs: number;
+  readonly handoffs: number;
+  /** Those of the directories whose path is neither the named one nor below it. */
+  readonly elsewhere: readonly string[];
+}
+
 /**
- * Removes what is stored of cleaned `directory` and everything below it; undefined when locked. The
- * text is out of the file only after `compact`.
+ * Removes what is stored of cleaned `directory` and everything below it, also what was stored through
+ * a link or in another letter case; undefined when locked. A stored directory that is gone goes by
+ * its path alone. The text is out of the file only after `compact`.
  */
-export function forget(db: DatabaseSync, directory: string): { dirs: number; handoffs: number } | undefined {
+export function forget(db: DatabaseSync, directory: string): Forgotten | undefined {
+  const place = realPath(directory);
+  const isThere = (dir: string): boolean => {
+    if (isWithin(dir, directory)) return true;
+    return place !== undefined && (isWithin(dir, place) || isWithin(realPath(dir) ?? dir, place));
+  };
   return write(db, () => {
     let handoffs = 0;
-    const dirs = knownDirectories(db).filter((dir) => isWithin(dir, directory));
+    const dirs = knownDirectories(db).filter(isThere);
     for (const dir of dirs) {
       const rows = db.prepare('SELECT h.id FROM handoff h JOIN dir d ON d.id = h.dir WHERE d.path = ?').all(dir) as { id: number }[];
       for (const { id } of rows) removeHandoff(db, id);
@@ -239,7 +261,7 @@ export function forget(db: DatabaseSync, directory: string): { dirs: number; han
       handoffs += rows.length;
     }
     db.exec('DELETE FROM vector WHERE hash NOT IN (SELECT hash FROM sentence)');
-    return { dirs: dirs.length, handoffs };
+    return { dirs: dirs.length, handoffs, elsewhere: dirs.filter((dir) => !isWithin(dir, directory)) };
   });
 }
 

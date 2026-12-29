@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { environment, installPlugin, run, type Result } from '../hook/plugin.ts';
 import { openDatabase, put, settingsIn, temporary } from '../store/support.ts';
@@ -64,6 +64,72 @@ test('import takes a handoff directory itself, by name, by setting or by its ind
 
 const NOT_ROOT = { skip: process.getuid?.() === 0 && 'root may read and write anywhere' };
 
+test('import goes down to any depth, into handoff directories too, but not through links', { timeout: 20_000 }, async () => {
+  const { root, cli } = place();
+  const deep = join(root, 'deep/a/b/c/d/e/f/g/h/i/j');
+  const handoffs = join(deep, '.seamless/handoffs');
+  const index = 'date\tmodified\tstatus\ttask\tticket\n';
+  put(join(handoffs, 'a.md'), 'x');
+  put(join(handoffs, 'review/a.md'), 'x');
+  put(join(handoffs, 'review/index.tsv'), index);
+  put(join(handoffs, 'review/sub/.seamless/handoffs/a.md'), 'x');
+  // Not of ours, and those no walk goes into.
+  put(join(handoffs, 'notes/a.md'), 'x');
+  put(join(root, 'deep/handoffs/a.md'), 'x');
+  for (const name of ['.git', 'node_modules', 'worktrees', '.worktrees', '.terraform', 'vendor']) {
+    put(join(root, 'deep/a', name, '.seamless/handoffs/a.md'), 'x');
+  }
+  symlinkSync(root, join(deep, 'loop'));
+  symlinkSync(handoffs, join(handoffs, 'again'));
+  mkdirSync(join(root, 'deep/linked/.seamless'), { recursive: true });
+  symlinkSync(join(root, 'one/.seamless/handoffs'), join(root, 'deep/linked/.seamless/handoffs'));
+
+  await says(cli(['import', 'deep']), 0, /^3 new or changed handoffs stored from 3 directories\.$/m);
+  const { out } = await cli(['status']);
+  const listed = out.split('\n').filter((line) => line.endsWith(': 1')).map((line) => line.trim().slice(0, -3));
+  assert.deepEqual(listed.sort(), [handoffs, join(handoffs, 'review'), join(handoffs, 'review/sub/.seamless/handoffs')]);
+});
+
+test('import names a directory on its way that it cannot read', NOT_ROOT, async () => {
+  const { root, cli } = place();
+  const closed = join(root, 'two/closed');
+  mkdirSync(closed, 0);
+  const { code, out, err } = await cli(['import', root]);
+  chmodSync(closed, 0o700);
+  assert.equal(code, 1);
+  assert.match(out, /^3 new or changed handoffs stored from 3 directories\.$/m);
+  assert.equal(err, `This directory cannot be read: ${closed}\nNot every directory was imported.\n`);
+});
+
+test('forget names what it found under another path of the same place', async () => {
+  const { root, cli } = place();
+  symlinkSync(join(root, 'two'), join(root, 'link'));
+  await says(cli(['import', 'link/.seamless/handoffs', 'two']), 0, /^3 new/m);
+  const { code, out } = await cli(['forget', 'two']);
+  assert.equal(code, 0);
+  assert.equal(out, [
+    '3 handoffs from 3 directories forgotten. The files are untouched; a session that starts there or writes a handoff there stores them again.',
+    'Among them, stored under another path of the same place:',
+    `  ${root}/link/.seamless/handoffs`,
+    '',
+  ].join('\n'));
+});
+
+test('a directory is printed on one line, whatever its name', async () => {
+  const { root, cli } = place();
+  const [odd, shown] = ['a\n  /b\u001b[2J\u202e/handoffs', 'a\ufffd  /b\ufffd[2J\ufffd/handoffs'];
+  put(join(root, odd, 'a.md'), 'x');
+  await says(cli(['import', odd]), 0, /^1 new/m);
+  const said = [(await cli(['status'])).out];
+  said.push((await cli(['import', `${odd}/none`])).err, (await cli(['import', odd.replace('/handoffs', '/none')])).err);
+  mkdirSync(join(root, odd.replace('/handoffs', '/empty')));
+  said.push((await cli(['import', odd.replace('/handoffs', '/empty')])).out, (await cli(['forget', `${odd}/none`])).out);
+  for (const text of said) {
+    assert.doesNotMatch(text.replaceAll('\n', ''), /[\p{Cc}\p{Cf}]/u);
+    assert.ok(text.includes(join(root, shown).replace('/handoffs', '/')), text);
+  }
+});
+
 test('import names what it cannot read and takes in the rest', NOT_ROOT, async () => {
   const { root, cli } = place();
   const [named, below] = [join(root, 'one/.seamless/handoffs'), join(root, 'two/sub/.seamless/handoffs')];
@@ -124,7 +190,7 @@ test('forget says when the text may still be in the file, and removes it when re
   assert.equal(first.code, 1);
   assert.match(first.out, /^2 handoffs from 2 directories forgotten/m);
   assert.match(first.err, /no longer found, but its text may still be in the file\. Run the same command again/);
-  await says(cli(['forget', 'two']), 0, /^0 handoffs from 0 directories forgotten/m);
+  await says(cli(['forget', 'two']), 0, /^Nothing is stored of .*\/two or below it\. "status" lists the directories something is stored of\.$/m);
   assert.ok(!readFileSync(file).includes(join(root, 'two')));
   assert.ok(readFileSync(file).includes(join(root, 'one')));
 });

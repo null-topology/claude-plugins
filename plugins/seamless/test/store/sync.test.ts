@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addHandoff, addVector, memoryDatabase } from '../fixtures.ts';
 import { parseHandoff } from '../../src/store/parse.ts';
@@ -255,12 +255,49 @@ describe('forget', () => {
     for (const dir of dirs) put(join(dir, 'a.md'), handoff('a', 'A sentence.', `Only in ${dir}.`));
     catchUp(db, dirs, far);
     for (const text of ['A sentence.', ...dirs.map((dir) => `Only in ${dir}.`)]) addVector(db, text, [1, 2]);
-    assert.deepEqual(forget(db, join(root, 'p')), { dirs: 2, handoffs: 2 });
+    assert.deepEqual(forget(db, join(root, 'p')), { dirs: 2, handoffs: 2, elsewhere: [] });
     assert.deepEqual(knownDirectories(db), [dirs[2]]);
     for (const [table, n] of [['handoff', 1], ['sentence', 2], ['vector', 2]]) {
       assert.deepEqual(all(db, `SELECT count(*) AS n FROM ${table}`), [{ n }], String(table));
     }
     assert.deepEqual([hits(db, 'page', 'sentence'), hits(db, 'brief', 'sentence')], [1, 1]);
+  });
+
+  /** A database that has the handoffs of p and p/sub, each by its path and by one through a link to p, and those of q. */
+  const linked = () => {
+    const root = temporary();
+    symlinkSync(join(root, 'p'), join(root, 'link'));
+    const at = (name: string): string => join(root, name, '.seamless/handoffs');
+    for (const name of ['p', 'p/sub', 'q']) put(join(at(name), 'a.md'), '# A\n');
+    const db = memoryDatabase();
+    catchUp(db, ['p', 'p/sub', 'link', 'link/sub', 'q'].map(at), far);
+    return { db, root, at };
+  };
+
+  test('goes by the place a path leads to, whichever way it was stored or is named', () => {
+    for (const [named, others] of [['p', ['link', 'link/sub']], ['link', ['p', 'p/sub']], ['link/sub', ['p/sub']]] as const) {
+      const { db, root, at } = linked();
+      const result = forget(db, join(root, named))!;
+      assert.deepEqual([...result.elsewhere].sort(), others.map(at).sort(), named);
+      assert.equal(result.dirs, 2 * others.length);
+      assert.equal(knownDirectories(db).length, 5 - result.dirs);
+      assert.ok(knownDirectories(db).includes(at('q')));
+    }
+  });
+
+  test('of a directory that is gone it knows only the path', () => {
+    const { db, root, at } = linked();
+    rmSync(join(root, 'p'), { recursive: true });
+    assert.deepEqual(forget(db, join(root, 'p')), { dirs: 2, handoffs: 2, elsewhere: [] });
+    assert.deepEqual(forget(db, join(root, 'link')), { dirs: 2, handoffs: 2, elsewhere: [] });
+    assert.deepEqual(knownDirectories(db), [at('q')]);
+  });
+
+  test('takes another letter case where the disk does', (t) => {
+    const { db, root, at } = linked();
+    if (!existsSync(join(root, 'P'))) return t.skip('this disk tells letter cases apart');
+    const { elsewhere, dirs } = forget(db, join(root, 'P/SUB'))!;
+    assert.deepEqual([dirs, [...elsewhere].sort()], [2, [at('link/sub'), at('p/sub')]]);
   });
 
   test('with compact it leaves nothing of the text in the file', () => {
@@ -289,7 +326,7 @@ describe('forget', () => {
     // A word may lie across the border of two pages, but not many do.
     assert.ok(traces(gone.few).length > 50);
 
-    assert.deepEqual(forget(db, join(root, 'few')), { dirs: 1, handoffs: 20 });
+    assert.deepEqual(forget(db, join(root, 'few')), { dirs: 1, handoffs: 20, elsewhere: [] });
     assert.equal(compact(db), true);
     assert.deepEqual(traces([...gone.few, `12345678${dirs[0]}`]), []);
     for (const word of kept) assert.equal(hits(db, 'page', word), 1);

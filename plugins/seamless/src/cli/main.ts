@@ -1,11 +1,12 @@
 /** Entry of `dist/cli.js`: import, rebuild, forget, model, status. */
 
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MODEL_ID } from '../contract.ts';
 import { downloadModel, modelReady } from '../model/files.ts';
-import { resolveScope, sessionDirectories } from '../scope.ts';
+import { PRUNED, SUFFIX } from '../scope.ts';
+import { onLine } from '../search/present.ts';
 import { cleanPath, readSettings, type Settings } from '../settings.ts';
 import { obstacle, recordFailure, type Unavailable } from '../store/directory.ts';
 import { explain } from '../store/explain.ts';
@@ -22,6 +23,9 @@ const USAGE = `Usage: node cli.js <command>
   forget <directory>     remove what is stored of a directory and all below it; no file is touched
   model                  download the language model now
   status                 show what is stored
+
+"import" goes down to any depth. It passes over links and directories named
+${[...PRUNED].join(', ')}, and names what it cannot read.
 `;
 
 /** Longer than any process keeps the database open. */
@@ -54,9 +58,8 @@ function withStore<T>(used: Settings, work: (db: DatabaseSync) => T): T {
 
 const absolute = (path: string): string => cleanPath(path.startsWith('/') ? path : `${process.cwd()}/${path}`);
 
-/** Whether `dir` holds handoffs itself: by its name, by the setting, or by the index a hook left. */
-function isHandoffDirectory(dir: string): boolean {
-  if (dir.endsWith('/handoffs') || dir === settings.handoffDir) return true;
+/** Whether `dir` has an index a hook left there. */
+function hasIndex(dir: string): boolean {
   try {
     return readFileSync(join(dir, 'index.tsv'), 'utf8').startsWith('date\tmodified\tstatus\ttask\t');
   } catch {
@@ -64,36 +67,62 @@ function isHandoffDirectory(dir: string): boolean {
   }
 }
 
-/** Whether the files of `dir` can be listed and reached; says so when they cannot. */
-function isReadable(dir: string): boolean {
-  let problem = 'No such directory';
+const isMissing = (error: unknown): boolean =>
+  ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
+
+const isDirectory = (path: string): boolean => {
   try {
-    if (statSync(dir).isDirectory()) {
-      accessSync(dir, constants.R_OK | constants.X_OK);
-      return true;
-    }
+    return statSync(path).isDirectory();
   } catch (error) {
-    if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) problem = 'This directory cannot be read';
+    return !isMissing(error);
   }
-  process.stderr.write(`${problem}: ${dir}\n`);
-  return false;
+};
+
+/**
+ * The handoff directories at `root` and below, and the directories that cannot be read. The walk of a
+ * session has to agree with the SessionStart hook and ends some levels down; whoever names a
+ * directory to import means all of it.
+ */
+function handoffDirectories(root: string): { found: string[]; unreadable: string[] } {
+  const found: string[] = [];
+  const unreadable: string[] = [];
+  // Links are no directories here, so that the walk ends.
+  for (const left = [root]; left.length > 0; ) {
+    const dir = left.pop()!;
+    let entries;
+    try {
+      accessSync(dir, constants.R_OK | constants.X_OK);
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      if (!isMissing(error)) unreadable.push(dir);
+      continue;
+    }
+    const isMeant = dir === root && (dir.endsWith('/handoffs') || dir === settings.handoffDir);
+    const isIndexed = (): boolean => entries.some((entry) => entry.name === 'index.tsv' && entry.isFile()) && hasIndex(dir);
+    if (isMeant || dir.endsWith(SUFFIX) || isIndexed()) found.push(dir);
+    for (const entry of entries) {
+      if (entry.isDirectory() && !PRUNED.has(entry.name)) left.push(join(dir, entry.name));
+    }
+  }
+  return { found, unreadable };
 }
 
 function importDirectories(named: readonly string[]): void {
   const dirs = new Set<string>();
   const left = new Set<string>();
+  const leaveOut = (dir: string, problem: string): void => {
+    if (!left.has(dir)) process.stderr.write(`${problem}: ${onLine(dir)}\n`);
+    left.add(dir);
+  };
   for (const dir of named.map(absolute)) {
-    if (!isReadable(dir)) {
-      left.add(dir);
+    if (!isDirectory(dir)) {
+      leaveOut(dir, 'No such directory');
       continue;
     }
-    const scope = resolveScope({ ...settings, start: dir, handoffDir: undefined, agentDir: undefined, limited: true });
-    const found = isHandoffDirectory(dir) ? [dir] : sessionDirectories(scope, Infinity).dirs;
-    if (found.length === 0) say(`No handoff directory in ${dir}`);
-    for (const each of found) {
-      if (dirs.has(each) || left.has(each)) continue;
-      (each === dir || isReadable(each) ? dirs : left).add(each);
-    }
+    const { found, unreadable } = handoffDirectories(dir);
+    unreadable.forEach((each) => leaveOut(each, 'This directory cannot be read'));
+    found.forEach((each) => dirs.add(each));
+    if (found.length === 0 && !left.has(dir)) say(`No handoff directory in ${onLine(dir)}`);
   }
 
   let stored = 0;
@@ -125,7 +154,13 @@ function forgetDirectory(named: string): void {
   const used = { ...settings, off: false };
   const removed = withStore(used, (db) => forget(db, dir));
   if (!removed) throw unavailable('busy', settings);
-  say(`${count(removed.handoffs, 'handoff')} from ${count(removed.dirs, 'directory', 'directories')} forgotten. The files are untouched; a session that starts there stores them again.`);
+  if (removed.dirs === 0) {
+    say(`Nothing is stored of ${onLine(dir)} or below it. "status" lists the directories something is stored of.`);
+  } else {
+    say(`${count(removed.handoffs, 'handoff')} from ${count(removed.dirs, 'directory', 'directories')} forgotten. The files are untouched; a session that starts there or writes a handoff there stores them again.`);
+    if (removed.elsewhere.length > 0) say('Among them, stored under another path of the same place:');
+    for (const each of removed.elsewhere) say(`  ${onLine(each)}`);
+  }
   // Also when nothing was left to remove: an earlier call may not have come this far.
   let compacted = false;
   try {
@@ -148,7 +183,7 @@ async function getModel(): Promise<void> {
 function showStatus(): void {
   const used = { ...settings, off: false };
   if (settings.off) say('SEAMLESS_MEMORY=off: sessions here do not use the memory.');
-  say(`Data directory: ${settings.dataDir ?? 'none'}`);
+  say(`Data directory: ${settings.dataDir === undefined ? 'none' : onLine(settings.dataDir)}`);
   if (settings.dataDir !== undefined && !existsSync(join(settings.dataDir, DATABASE_FILE))) {
     // Opening the database would make it.
     const state = obstacle(settings.dataDir);
@@ -168,7 +203,7 @@ function showStatus(): void {
     say('Directories:');
     for (const dir of knownDirectories(db)) {
       const files = number('SELECT count(*) AS n FROM handoff h JOIN dir d ON d.id = h.dir WHERE d.path = ?', dir);
-      say(`  ${dir}: ${files}${existsSync(dir) ? '' : ', missing now'}`);
+      say(`  ${onLine(dir)}: ${files}${existsSync(dir) ? '' : ', missing now'}`);
     }
   });
 }
