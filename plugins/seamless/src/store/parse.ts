@@ -86,26 +86,33 @@ function plainItem(text: string): string {
   return /^[[{]/.test(value) ? '' : value;
 }
 
-/** The items of "[a, b]" without its opening bracket; undefined when it is not well formed. */
+/**
+ * The items of "[a, b]" without its opening bracket; undefined when it is not well formed. Looks at
+ * each character a fixed number of times: a list may be megabytes on one line, and it is read while
+ * the database is locked.
+ */
 function flowItems(text: string): string[] | undefined {
   const items: string[] = [];
-  for (let rest = text; ; ) {
-    const value = trim(rest);
+  const lastBracket = text.lastIndexOf(']');
+  for (let start = 0; ; ) {
+    let first = start;
+    while (isBlank(text[first])) first++;
     let item: string | undefined;
-    if (/^["']/.test(value)) {
-      const quoted = unquote(value);
+    if (text[first] === '"' || text[first] === "'") {
+      const quoted = unquote(text.slice(first));
       if (!quoted) return undefined;
       item = quoted.value;
-      rest = quoted.rest;
+      start = text.length - quoted.rest.length;
     }
-    const end = rest.search(/[,\]]/);
-    if (end < 0 || rest.indexOf(']', end) < 0) return undefined;
-    if (item === undefined) item = plainItem(rest.slice(0, end));
-    else if (!isRest(rest.slice(0, end))) item = '';
+    let end = start;
+    while (end < text.length && text[end] !== ',' && text[end] !== ']') end++;
+    if (lastBracket < end) return undefined;
+    const between = text.slice(start, end);
+    if (item === undefined) item = plainItem(between);
+    else if (!isRest(between)) item = '';
     items.push(item);
-    const last = rest[end] === ']';
-    rest = rest.slice(end + 1);
-    if (last) return isRest(rest) ? items : undefined;
+    start = end + 1;
+    if (text[end] === ']') return isRest(text.slice(start)) ? items : undefined;
   }
 }
 

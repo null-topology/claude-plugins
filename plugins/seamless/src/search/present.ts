@@ -135,7 +135,7 @@ function nearestSentences(db: DatabaseSync, file: HandoffRow, query: Query): Sen
   const { sentences, vectors } = sentenceReader(db)(file.id);
   const asked = queryVectors(query);
   const near = vectors.length > 0 && asked.length > 0
-    ? vectors.map((vector) => Math.max(...asked.map((other) => cosine(vector, other))))
+    ? vectors.map((vector) => asked.reduce((most, other) => Math.max(most, cosine(vector, other)), -Infinity))
     : sharedWords(sentences.map(({ text }) => text), Object.values(query.lists).flat().join('\n'));
   return sentences
     .map((sentence, i) => ({ sentence, near: near[i]! }))

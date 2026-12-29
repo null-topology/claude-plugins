@@ -10,6 +10,43 @@ import { temporary } from './support.ts';
 const FILE = '2026-03-04-payment-retries.md';
 const document = (...lines: string[]): string => lines.join('\n');
 
+test('a list on one line, well formed or not', () => {
+  const tagsOf = (list: string): readonly string[] => parseHandoff(FILE, `---\ntags: ${list}\n---\n`).tags;
+  const cases: Record<string, readonly string[]> = {
+    '[a, b]': ['a', 'b'],
+    '[ a b ,\tc ]  # why': ['a b', 'c'],
+    '[]': [],
+    '[a, , b,]': ['a', 'b'],
+    '["a, ]b", \'it\'\'s\' , c]': ['a, ]b', "it's", 'c'],
+    '["a" # x, b]': ['a', 'b'],
+    '["a" x, b]': ['b'],
+    '[a"b, c\'d]': ['a"b', "c'd"],
+    '[[a], b]': [],
+    '[{a: b}, c]': ['c'],
+    '[a, b': [],
+    '[a, "b]': [],
+    '[a, b] c': [],
+    '[a, b]#c': [],
+    '[a, "b"': [],
+    '["\\"", null, ~, "null"]': ['"', 'null'],
+  };
+  for (const [list, expected] of Object.entries(cases)) assert.deepEqual(tagsOf(list), expected, list);
+});
+
+test('a line of megabytes takes a moment', () => {
+  const lines = [
+    `tags: [${'a,'.repeat(1_000_000)}b]`, `tags: [${'"a", '.repeat(400_000)}b]`, `tags: [${'a,'.repeat(1_000_000)}`,
+    `tags: [${' '.repeat(2_000_000)}`, `date: 2026-01-01${' '.repeat(2_000_000)}x`, `need: ${' '.repeat(2_000_000)}x`,
+    `ticket: "a"${' '.repeat(2_000_000)}x`, `summary: ${' '.repeat(2_000_000)}`,
+  ];
+  for (const line of lines) {
+    const start = performance.now();
+    parseHandoff(FILE, `---\n${line}\n---\n`);
+    const ms = performance.now() - start;
+    assert.ok(ms < 1000, `${line.slice(0, 20)}: ${ms} ms`);
+  }
+});
+
 test('a full front matter', () => {
   const handoff = parseHandoff(
     FILE,

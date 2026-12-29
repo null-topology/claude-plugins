@@ -641,6 +641,16 @@ describe('every tool', () => {
     }
   });
 
+  test('a file with a hundred thousand sentences and more is searched like any other', async () => {
+    const home = new Home();
+    const need = Array.from({ length: 150_000 }, (_, i) => `Sentence ${i}.`);
+    need[77_777] = 'The ledger is lost.';
+    const path = home.write(APP, '2026-01-01-a.md', '# A\n');
+    writeFileSync(join(dirname(path), 'fields.jsonl'), JSON.stringify({ file: '2026-01-01-a.md', need }));
+    home.store([APP]);
+    assert.match((await home.call('search', { query: 'ledger' })).text, /need that is not in the file itself: The ledger is lost\./);
+  });
+
   test('says why it cannot answer, and does not start the model for it', async () => {
     const home = threeProjects();
     const dataDir = join(home.path, 'data');

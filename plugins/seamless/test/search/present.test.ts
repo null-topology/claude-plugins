@@ -190,6 +190,17 @@ describe('renderHits', () => {
     ]);
   });
 
+  test('a query of more than a hundred thousand sentences does no harm', () => {
+    const db = memoryDatabase();
+    add(db, `${OWN}/2026-01-01-a.md`, { need: { 'retry worker retry': 0.9 } });
+    const hits = rankSimilar(db, visibleTasks(db, resolveScope(readSettings({ HOME: '/h/u' }, '/h/u/p')), () => true), query);
+    const need = Array.from({ length: 150_000 }, (_, i) => `retry ${i}`);
+    const vector = Float32Array.from(unit(1));
+    const vectors = new Map(need.map((text) => [text, vector]));
+    const { text } = renderHits(db, hits, { lists: { need }, vectors }, { maxChars: 3000, closeness: false });
+    assert.match(text, /similar: retry worker retry$/);
+  });
+
   test('a path is neither cut nor changed', () => {
     const db = memoryDatabase();
     const dirs = [

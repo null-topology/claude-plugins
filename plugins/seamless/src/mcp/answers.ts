@@ -250,7 +250,7 @@ function matchingLine({ path }: HandoffRow, query: string): string | undefined {
 function matchingSentence(db: DatabaseSync, { id }: HandoffRow, query: string): string | undefined {
   const { sentences } = sentenceReader(db)(id);
   const shared = sharedWords(sentences.map(({ text }) => text), query);
-  const most = Math.max(0, ...shared);
+  const most = shared.reduce((highest, one) => Math.max(highest, one), 0);
   if (most === 0) return undefined;
   const { label, text } = sentences[shared.indexOf(most)]!;
   return `  ${label} that is not in the file itself: ${quote(text)}`;
