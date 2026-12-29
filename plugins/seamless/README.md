@@ -585,10 +585,11 @@ again from them.
 - **A note on the sentence lists,** once per document: when lists are missing in an active document or
   a sentence breaks a rule a program can check, and when a task is closed without a finding or a
   decision. It never blocks a write.
-- **Once on a system:** that all projects are now searchable, and how to limit it.
+- **Once on a system:** that all projects are now searchable, and how to limit it. A session with
+  `SEAMLESS_ANCESTORS=0` does not say it.
 
-All text taken from a handoff is one line of at most 300 characters and marked as a dated note, not
-an instruction.
+All text taken from a handoff is one line of at most 300 characters. In hints and answers it is marked
+as a dated note, not an instruction; the note on the sentence lists quotes the sentence it is about.
 
 ### The tools
 
@@ -627,6 +628,9 @@ Set them in the environment Claude Code runs in or in the `env` block of your se
 setting, not a protection: a session that can read files can read the database too. If you must keep
 projects apart, set `SEAMLESS_ANCESTORS=0` there and say so in the instructions for your agents.
 
+If a project's `.seamless/handoffs` is a link, what it leads to counts as handoffs of that project, in
+a cloned repository too. Below the startup directory only real directories are looked at.
+
 ### What is stored, and where
 
 `~/.local/share/seamless/`, readable for your user only:
@@ -638,8 +642,10 @@ projects apart, set `SEAMLESS_ANCESTORS=0` there and say so in the instructions 
 - `seamless.log`, errors only, at most 1 MB, without text from handoffs or queries.
 - `system`, the name of the operating system the directory belongs to.
 
-A handoff is stored after each write, and the directories of a session are compared with the database
-at startup and after `/clear`. A document that was deleted leaves the database at the next comparison.
+A handoff is stored after each write, one of another project too when the database knows its directory.
+The directories of a session are compared with the database at startup and after `/clear`, those it
+knows also after a shell command that has to do with handoffs. A document that was deleted leaves the
+database at the next comparison.
 Nothing leaves the machine. The only network request is the download of the model.
 
 **Containers.** One data directory belongs to one operating system: macOS and a container that write to
@@ -673,7 +679,17 @@ node dist/cli.js model                  download the language model now
 node dist/cli.js status                 show what is stored
 ```
 
-A session that starts in a forgotten directory stores its handoffs again.
+`import` goes down to any depth. It passes over links and directories named `.git`, `node_modules`,
+`worktrees`, `.worktrees`, `.terraform` or `vendor`, and names what it cannot read. A directory from
+`SEAMLESS_HANDOFF_DIR` is found when it has an `index.tsv`, or name it yourself.
+
+`forget` goes by the real place of a directory, so what was stored through a link to it goes too; of a
+directory that no longer exists it knows only the path. It leaves the documents alone: a session that
+starts in a forgotten directory or writes a handoff there stores them again. To keep a project out, set
+`SEAMLESS_MEMORY=off` for its sessions first.
+
+If you use `SEAMLESS_DATA_DIR`, set it in your shell too; without it these commands work on the
+default directory.
 
 ### Removing it
 
@@ -684,8 +700,8 @@ Delete `~/.local/share/seamless`, or the directory in `SEAMLESS_DATA_DIR`, when 
 
 - **Old handoffs are found by words only.** Documents written before the sentence lists have none, so
   the memory finds them by the words in them and never names them in a hint.
-- **The model reads English.** A question in another language finds nothing by meaning; the tools ask
-  the session to word it in English.
+- **The model reads English.** What a question in another language finds by meaning says little; the
+  tools ask the session to word it in English.
 - **Sentences travel between projects** unless `SEAMLESS_ANCESTORS=0`, those from a cloned repository
   that carries its own handoffs included.
 - **The hint's threshold is a judgement.** It rests on 176 graded pairs of one person's handoffs, 32 of

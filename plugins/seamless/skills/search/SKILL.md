@@ -1,6 +1,6 @@
 ---
 name: search
-description: Answer a question about past work from handoff documents when no better source holds the answer, asking the plugin's search tools first and otherwise reading an index, file names, front matter and headings instead of whole files. Use it when the user asks what was worked on at some time, which tasks touched something, or where a past task stopped, for example "what did we work on a week ago", "which tasks touched the billing service", "where did that ticket stop", asked in any language. It answers questions; it does not resume work. To continue a past task, use seamless:restore instead.
+description: Answer a question about past work from handoff documents when no better source holds the answer, asking the plugin's search tools first and otherwise reading an index, file names, front matter and headings instead of whole files. Use it when the user asks what was worked on at some time, which tasks touched something, or where a past task stopped, for example "what did we work on a week ago", "which tasks touched the billing service", "where did that ticket stop", asked in any language. Use it also when the user wants to import, rebuild or forget what the handoff memory has stored, or to see its status. It answers questions; it does not resume work. To continue a past task, use seamless:restore instead.
 argument-hint: "[question about past work]"
 ---
 
@@ -51,7 +51,9 @@ node "${CLAUDE_PLUGIN_ROOT}/dist/cli.js" status
 
 `import <directory>...` takes in the handoffs below a directory, `model` downloads the language model
 now, `rebuild` builds the database anew from the handoff files, and `forget <directory>` removes what
-is stored of a directory and all below it. None of them changes a handoff.
+is stored of a directory and all below it. None of them changes a handoff. After `forget`, tell the
+user that a session which starts in that directory, or writes a handoff there, stores them again,
+unless `SEAMLESS_MEMORY=off` is set for the sessions of that project.
 
 ## 2. Locate the handoff directories
 
