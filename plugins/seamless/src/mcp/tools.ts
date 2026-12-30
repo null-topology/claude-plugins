@@ -10,6 +10,7 @@ import manifest from '../../package.json' with { type: 'json' };
 import { STATUSES } from '../contract.ts';
 import { resolveScope, type Scope } from '../scope.ts';
 import { quote } from '../search/present.ts';
+import { isForeign } from '../search/words.ts';
 import type { Settings } from '../settings.ts';
 import { recordFailure, type Unavailable } from '../store/directory.ts';
 import { explain } from '../store/explain.ts';
@@ -66,7 +67,7 @@ const SCHEMAS = {
     .refine(({ need, work }) => (need?.length ?? 0) + (work?.length ?? 0) > 0, 'give at least one sentence in `need` or `work`'),
   search: z
     .strictObject({
-      query: words.optional().describe('What to look for, in English: a question or keywords of three letters or more. Ticket keys and file names are found by `ticket` and `task`, not by this'),
+      query: words.optional().describe('What to look for, in English: a question or keywords of three letters or more. A single name or address, such as `checkout_url`, is looked up as it stands. Ticket keys and file names are found by `ticket` and `task`, not by this'),
       status: z.enum(STATUSES, `must be one of ${STATUSES.join(', ')}`).optional().describe('Status of the newest file of the task'),
       ticket: filter.describe('The whole ticket key, in upper or lower case'),
       task: filter.describe('A part of the task key or of the file name'),
@@ -188,7 +189,7 @@ export function createTools({ settings, cli, embed, caughtUp }: ToolDeps): { cal
     },
     async search(input) {
       const args = parse(SCHEMAS.search, input);
-      const vectors = args.query === undefined ? undefined : await vectorsOf([args.query]);
+      const vectors = args.query === undefined || isForeign(args.query) ? undefined : await vectorsOf([args.query]);
       return asOfNow(withMemory((db) => search(db, scope, args, vectors?.[0])));
     },
     history(input) {

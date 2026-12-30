@@ -47,6 +47,15 @@ describe('bestLine', () => {
     assert.deepEqual(find('---\nsummary: queue\n', 'queue')?.front, false);
   });
 
+  test('weighs the words when it is told what each says, and takes no line for one that says nothing', () => {
+    const path = put(join(root, 'weights.md'), '# T\nwith the best for a start\nthe refund\nurl and checkout\nreads checkout_url\n');
+    const weights = new Map([['with', 0], ['the', 0], ['for', 0], ['best', 0.5], ['refunds', 3], ['checkout', 1], ['url', 1], ['checkout url', 4]]);
+    assert.equal(bestLine(path, 'with the best refunds for', weights)?.line, 3);
+    assert.equal(bestLine(path, 'with the best for', weights)?.line, 2);
+    assert.equal(bestLine(path, 'with the for', weights), undefined);
+    assert.equal(bestLine(path, 'checkout_url', weights)?.line, 5);
+  });
+
   test('is undefined when no line shares a word, and when there is no regular file to read', () => {
     assert.equal(find('# One\ntext\n', 'other'), undefined);
     assert.equal(find('', 'other'), undefined);

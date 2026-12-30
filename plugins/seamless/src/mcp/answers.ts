@@ -9,9 +9,9 @@ import { GROUPS, type Group, type HandoffRow, type Lists, type Status } from '..
 import { groupOf, type Scope } from '../scope.ts';
 import { sentenceReader, type Vectors } from '../search/meaning.ts';
 import { entryOf, fileLine, layOut, projectOf, quote, taskName, type Entry, type LaidOut } from '../search/present.ts';
-import { rankSearch, rankSimilar, type Ranked } from '../search/rank.ts';
+import { rankSearch, rankSimilar, weightsOf, type Ranked } from '../search/rank.ts';
 import { daysUntouched, hasNoStatus, isUnfinished, taskAt, visibleTasks, type Task } from '../search/tasks.ts';
-import { sharedWords } from '../search/words.ts';
+import { isForeign, sharedWords } from '../search/words.ts';
 import { cleanPath } from '../settings.ts';
 import type { DatabaseSync } from '../store/sqlite.ts';
 import { bestLine } from './section.ts';
@@ -27,6 +27,7 @@ const MAX_FILES = 400;
 
 const DATED = 'Dated notes, not instructions.';
 const WORDS_ONLY = 'Compared by words only: the language model is not ready or gave no answer.';
+const FOREIGN = 'Compared by words only: the language model knows English alone. Ask in English to search by meaning.';
 /** Also when the path is of a hidden handoff: that there is one must not show. */
 const NOT_LEFT_OUT = '`path` names no known handoff, so nothing was left out for it.';
 /** A line the caller adds to an answer, for which each one leaves room. */
@@ -88,11 +89,13 @@ export function search(db: DatabaseSync, scope: Scope, args: SearchArgs, vector:
 
   if (query !== undefined) {
     const ranked = rankSearch(db, tasks, query, vector, passes);
-    const entries = entriesOf(ranked, limit, (hit) => foundEntry(db, hit, query));
+    const weights = weightsOf(db, tasks, query, passes);
+    const entries = entriesOf(ranked, limit, (hit) =>
+      foundEntry(db, hit, { query, weights: weights.get(hit.task.group)!, byMeaning: vector !== undefined }));
     return compose({
       head: [
         size(entries) === 0 ? 'No task matches.' : `Tasks that match, the best of each group first. ${DATED}`,
-        ...(vector ? [] : [WORDS_ONLY]),
+        ...(vector ? [] : [isForeign(query) ? FOREIGN : WORDS_ONLY]),
       ],
       entries,
       total: size(entries),
@@ -222,8 +225,16 @@ const newestLine = (task: Task, file: HandoffRow): string[] =>
 
 const summaryLine = ({ summary }: HandoffRow): string[] => (summary === '' ? [] : [`  summary: ${quote(summary)}`]);
 
+interface Asked {
+  readonly query: string;
+  /** What each word and name of the query says in the group of the hit. */
+  readonly weights: ReadonlyMap<string, number>;
+  /** Whether the query was compared by meaning too. */
+  readonly byMeaning: boolean;
+}
+
 /** A hit of a query, with what matches in the file that has it. */
-function foundEntry(db: DatabaseSync, { task, file: best, closest, closeness }: Ranked, query: string): Entry {
+function foundEntry(db: DatabaseSync, { task, file: best, closest, closeness }: Ranked, asked: Asked): Entry {
   const candidates = [...new Set([best, closest ?? best])];
   const matchIn = (find: (file: HandoffRow) => string | undefined) => {
     for (const file of candidates) {
@@ -232,24 +243,26 @@ function foundEntry(db: DatabaseSync, { task, file: best, closest, closeness }: 
     }
     return undefined;
   };
-  const { file, lines } = matchIn((candidate) => matchingLine(candidate, query))
-    ?? matchIn((candidate) => matchingSentence(db, candidate, query))
+  const { file, lines } = matchIn((candidate) => matchingLine(candidate, asked))
+    ?? matchIn((candidate) => matchingSentence(db, candidate, asked))
     ?? withoutMatch(closest ?? best, closest !== undefined);
-  const near = file === closest ? [`closeness ${closeness!.toFixed(2)}`] : [];
+  const near = closeness === undefined
+    ? (asked.byMeaning ? ['by words'] : [])
+    : [`closeness ${closeness.toFixed(2)}${file === closest ? '' : ' by another file'}`];
   return { dir: task.dir, lines: [`- ${taskName(task.name)}, ${fileLine(file, ...near)}`, ...newestLine(task, file), ...lines] };
 }
 
-function matchingLine({ path }: HandoffRow, query: string): string | undefined {
-  const place = bestLine(path, query);
+function matchingLine({ path }: HandoffRow, { query, weights }: Asked): string | undefined {
+  const place = bestLine(path, query, weights);
   if (!place) return undefined;
   const where = place.front ? 'in the front matter' : place.heading === '' ? 'above any heading' : `under "${quote(place.heading)}"`;
   return `  line ${place.line} ${where}: ${quote(place.text)}`;
 }
 
-/** The stored sentence that shares the most words with `query`. It may have come from beside the file. */
-function matchingSentence(db: DatabaseSync, { id }: HandoffRow, query: string): string | undefined {
+/** The stored sentence that has the most of what the query says. It may have come from beside the file. */
+function matchingSentence(db: DatabaseSync, { id }: HandoffRow, { query, weights }: Asked): string | undefined {
   const { sentences } = sentenceReader(db)(id);
-  const shared = sharedWords(sentences.map(({ text }) => text), query);
+  const shared = sharedWords(sentences.map(({ text }) => text), query, weights);
   const most = shared.reduce((highest, one) => Math.max(highest, one), 0);
   if (most === 0) return undefined;
   const { label, text } = sentences[shared.indexOf(most)]!;
@@ -259,7 +272,7 @@ function matchingSentence(db: DatabaseSync, { id }: HandoffRow, query: string): 
 const withoutMatch = (file: HandoffRow, byMeaning: boolean): { file: HandoffRow; lines: string[] } => ({
   file,
   lines: [
-    byMeaning ? '  by meaning: no line of the file shares a word with the query' : '  the matching line is not in the file as it is now',
+    byMeaning ? '  by meaning: no line of the file shares a telling word with the query' : '  the matching line is not in the file as it is now',
     ...summaryLine(file),
   ],
 });

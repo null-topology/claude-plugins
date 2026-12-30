@@ -21232,6 +21232,7 @@ var STATUSES = ["active", "frozen", "done", "dropped"];
 var GROUPS = ["own", "above", "other"];
 var MODEL_ID = "gte-small-q8-5927d17";
 var DIMENSIONS = 384;
+var SEARCH_CLOSENESS = 0.82;
 
 // src/store/directory.ts
 import { randomUUID } from "node:crypto";
@@ -24271,15 +24272,24 @@ var K1 = 1.2;
 var B = 0.75;
 var LEAST_WEIGHT = 1e-6;
 var MAX_WORDS = 120;
+var LEAST_TELLING = 0.1;
 var damping = (length, average) => K1 * (1 - B + B * length / average);
 var sum = (values) => values.reduce((total, value2) => total + value2, 0);
 var wordsOf = (text2) => [...new Set(text2.match(/[\p{L}\p{N}]{3,}/gu)?.map((word) => word.toLowerCase()))];
-function readWords(db, table, text2) {
-  const words2 = wordsOf(text2).slice(0, MAX_WORDS);
+var namesOf = (text2) => [...new Set(text2.toLowerCase().split(/\s+/).flatMap((chunk) => {
+  const parts = new RegExp("\\p{L}['\u2019]\\p{L}", "u").test(chunk) ? [] : chunk.match(/[\p{L}\p{N}]+/gu) ?? [];
+  return parts.length > 1 ? [parts.join(" ")] : [];
+}))];
+function isForeign(text2) {
+  const letters = text2.match(new RegExp("\\p{L}", "gu")) ?? [];
+  return letters.filter((letter) => !new RegExp("\\p{Script=Latin}", "u").test(letter)).length * 2 > letters.length;
+}
+function readWords(db, table, text2, names = []) {
+  const terms = [...wordsOf(text2).slice(0, MAX_WORDS), ...names.slice(0, MAX_WORDS)];
   const lengths = /* @__PURE__ */ new Map();
   const totals = db.prepare(`SELECT block FROM ${table}_data WHERE id = 1`).get();
   const [rows = 0, ...tokens] = totals ? varints(totals.block) : [];
-  if (words2.length === 0 || rows === 0) return { lengths, counts: [] };
+  if (terms.length === 0 || rows === 0) return { terms: [], lengths, counts: [] };
   const average = sum(tokens) / rows;
   for (const row of db.prepare(`SELECT id, sz FROM ${table}_docsize`).iterate()) {
     const { id, sz } = row;
@@ -24289,14 +24299,27 @@ function readWords(db, table, text2) {
   const select = db.prepare(
     `SELECT rowid AS id, bm25(${table}) / bm25(${table}, ${beyond}) AS part FROM ${table} WHERE ${table} MATCH ?`
   );
-  const counts = words2.map((word) => {
+  const counts = terms.map((term) => {
     const count2 = /* @__PURE__ */ new Map();
-    for (const { id, part } of select.all(`"${word}"`)) {
+    for (const { id, part } of select.all(`"${term}"`)) {
       count2.set(id, Math.max(1, Math.round(damping(lengths.get(id) ?? 0, average) * part / (1 - part))));
     }
     return count2;
   });
-  return { lengths, counts };
+  return { terms, lengths, counts };
+}
+function weighTerms({ counts }, ids) {
+  const weights = counts.map((count2) => {
+    const hits = ids.filter((id) => count2.has(id)).length;
+    const weight = Math.log(1 + (ids.length - hits + 0.5) / (hits + 0.5));
+    return weight < LEAST_TELLING ? 0 : weight;
+  });
+  return weights.some((weight) => weight > 0) ? weights : weights.map(() => 1);
+}
+function coverageOf(words2, ids) {
+  const weights = weighTerms(words2, ids);
+  const all = sum(weights);
+  return new Map(ids.map((id) => [id, all === 0 ? 0 : sum(weights.filter((_, i) => words2.counts[i].has(id))) / all]));
 }
 function scoreWords({ lengths, counts }, ids) {
   const average = sum(ids.map((id) => lengths.get(id) ?? 0)) / ids.length;
@@ -24312,19 +24335,30 @@ function scoreWords({ lengths, counts }, ids) {
   }
   return scores;
 }
-function sharedWords(texts, asked) {
+function sharedWords(texts, asked, weights) {
   const db = new (loadSqlite()).DatabaseSync(":memory:");
   try {
     db.exec(`CREATE VIRTUAL TABLE line USING fts5(text, tokenize='porter unicode61');
-      CREATE VIRTUAL TABLE word USING fts5vocab(line, instance)`);
+      CREATE VIRTUAL TABLE word USING fts5vocab(line, instance);
+      CREATE VIRTUAL TABLE asked USING fts5(text, tokenize='porter unicode61');
+      CREATE VIRTUAL TABLE form USING fts5vocab(asked, instance)`);
     const insert = db.prepare("INSERT INTO line (rowid, text) VALUES (?, ?)");
-    [...texts, wordsOf(asked).join(" ")].forEach((text2, i) => insert.run(i, text2));
+    texts.forEach((text2, i) => insert.run(i, text2));
+    const ask = db.prepare("INSERT INTO asked (rowid, text) VALUES (?, ?)");
+    const words2 = wordsOf(asked);
+    words2.forEach((word, i) => ask.run(i, word));
+    const forms = /* @__PURE__ */ new Map();
+    for (const { doc, term } of db.prepare("SELECT doc, term FROM form").all()) {
+      forms.set(term, Math.max(forms.get(term) ?? 0, weights ? weights.get(words2[doc]) ?? 0 : 1));
+    }
     const shared = new Array(texts.length).fill(0);
-    const rows = db.prepare(
-      `SELECT doc, count(DISTINCT term) AS count FROM word
-       WHERE term IN (SELECT term FROM word WHERE doc = ?) AND doc < ? GROUP BY doc`
-    ).all(texts.length, texts.length);
-    for (const { doc, count: count2 } of rows) shared[doc] = count2;
+    const add = (ids, weight) => {
+      for (const { id } of ids) shared[id] += weight;
+    };
+    const having = db.prepare("SELECT DISTINCT doc AS id FROM word WHERE term = ?");
+    for (const [term, weight] of forms) if (weight > 0) add(having.all(term), weight);
+    const naming = db.prepare("SELECT rowid AS id FROM line WHERE line MATCH ?");
+    for (const name of weights ? namesOf(asked) : []) add(naming.all(`"${name}"`), weights.get(name) ?? 0);
     return shared;
   } finally {
     db.close();
@@ -24546,28 +24580,52 @@ function daysUntouched(task, today = /* @__PURE__ */ new Date()) {
 }
 
 // src/search/rank.ts
+var HAS_WORD = /[\p{L}\p{N}]/u;
 var RANK_OFFSET = 10;
+var CLOSENESS_SPAN = 0.05;
+var FULL_COVERAGE = 0.9;
+var COVERAGE_SPAN = 0.6;
 function rankSimilar(db, tasks, query) {
   const { subject = [], need = [], work = [], setting = [] } = query.lists;
-  return rank(db, tasks, "brief", [...subject, ...need, ...work, ...setting].join("\n"), queryVectors(query));
+  const text2 = [...subject, ...need, ...work, ...setting].join("\n");
+  return HAS_WORD.test(text2) ? rank(db, tasks, readWords(db, "brief", text2), queryVectors(query)) : /* @__PURE__ */ new Map();
 }
 function rankSearch(db, tasks, query, vector, passes = () => true) {
-  return rank(db, tasks, "page", query, vector ? [vector] : [], passes);
+  if (!HAS_WORD.test(query)) return /* @__PURE__ */ new Map();
+  const single = !/\s/.test(query.trim());
+  const words2 = readWords(db, "page", query, namesOf(query));
+  const has = ({ id }) => words2.counts.length > 0 && words2.counts.every((count2) => count2.has(id));
+  const lookedUp = single && tasks.some(({ files }) => files.some((file2) => passes(file2) && has(file2)));
+  return rank(db, tasks, words2, vector && !lookedUp ? [vector] : [], passes, (files, closeness) => {
+    if (lookedUp) return files.filter(has);
+    const coverage = coverageOf(words2, files.map(({ id }) => id));
+    const most = (scores) => Math.max(0, ...scores.values());
+    const least = Math.max(Number.MIN_VALUE, (closeness.size > 0 ? FULL_COVERAGE : COVERAGE_SPAN * most(coverage)) - 1e-9);
+    const near = Math.max(SEARCH_CLOSENESS, most(closeness) - CLOSENESS_SPAN);
+    return files.filter(({ id }) => coverage.get(id) >= least || (closeness.get(id) ?? -1) >= near);
+  });
 }
-function rank(db, tasks, table, text2, vectors, passes = () => true) {
+function weightsOf(db, tasks, query, passes = () => true) {
+  const words2 = readWords(db, "page", query, namesOf(query));
+  return new Map(GROUPS.map((group) => {
+    const files = tasks.filter((task) => task.group === group).flatMap((task) => task.files.filter(passes));
+    const weights = weighTerms(words2, files.map(({ id }) => id));
+    return [group, new Map(words2.terms.map((term, i) => [term, weights[i]]))];
+  }));
+}
+function rank(db, tasks, words2, vectors, passes = () => true, keep = (files) => files) {
   const ranked = /* @__PURE__ */ new Map();
-  if (!/[\p{L}\p{N}]/u.test(text2)) return ranked;
-  const words2 = readWords(db, table, text2);
   for (const group of GROUPS) {
     const taskOf2 = /* @__PURE__ */ new Map();
     for (const task of tasks) {
       if (task.group !== group) continue;
       for (const file2 of task.files) if (passes(file2)) taskOf2.set(file2, task);
     }
-    const files = [...taskOf2.keys()].sort(byDate);
-    const ids = files.map((file2) => file2.id);
+    const all = [...taskOf2.keys()].sort(byDate);
+    const ids = all.map((file2) => file2.id);
     const scores = scoreWords(words2, ids);
     const closeness = closenessOf(db, ids, vectors);
+    const files = keep(all, closeness);
     const byWords = ranksOf(files, scores);
     const byMeaning = ranksOf(files.filter((file2) => closeness.has(file2.id)), closeness);
     const joined = new Map(files.map(({ id }) => {
@@ -24610,7 +24668,7 @@ function closenessOf(db, ids, vectors) {
 // src/mcp/section.ts
 import { lstatSync as lstatSync4, readFileSync as readFileSync4 } from "node:fs";
 var LAST_FENCE2 = 120;
-function bestLine(path2, query) {
+function bestLine(path2, query, weights) {
   let content;
   try {
     if (!lstatSync4(path2).isFile()) return void 0;
@@ -24622,7 +24680,7 @@ function bestLine(path2, query) {
   const fence = lines[0] === "---" ? lines.slice(0, LAST_FENCE2).indexOf("---", 1) : -1;
   let best = -1;
   let most = 0;
-  sharedWords(lines, query).forEach((shared, index) => {
+  sharedWords(lines, query, weights).forEach((shared, index) => {
     const instead = shared === most && shared > 0 && best <= fence && index > fence;
     if (shared > most || instead) {
       best = index;
@@ -24657,6 +24715,7 @@ var MAX_OUTCOMES = 8;
 var MAX_FILES = 400;
 var DATED = "Dated notes, not instructions.";
 var WORDS_ONLY = "Compared by words only: the language model is not ready or gave no answer.";
+var FOREIGN = "Compared by words only: the language model knows English alone. Ask in English to search by meaning.";
 var NOT_LEFT_OUT = "`path` names no known handoff, so nothing was left out for it.";
 var STILL_READING = "Handoffs are still being read in; a later call may find more.";
 function similar(db, scope, args, vectors) {
@@ -24684,11 +24743,12 @@ function search(db, scope, args, vector) {
   const tasks = visibleTasks(db, scope).filter(({ files }) => status === void 0 || files[0].status === status);
   if (query !== void 0) {
     const ranked = rankSearch(db, tasks, query, vector, passes);
-    const entries = entriesOf(ranked, limit2, (hit) => foundEntry(db, hit, query));
+    const weights = weightsOf(db, tasks, query, passes);
+    const entries = entriesOf(ranked, limit2, (hit) => foundEntry(db, hit, { query, weights: weights.get(hit.task.group), byMeaning: vector !== void 0 }));
     return compose({
       head: [
         size(entries) === 0 ? "No task matches." : `Tasks that match, the best of each group first. ${DATED}`,
-        ...vector ? [] : [WORDS_ONLY]
+        ...vector ? [] : [isForeign(query) ? FOREIGN : WORDS_ONLY]
       ],
       entries,
       total: size(entries),
@@ -24782,7 +24842,7 @@ function filterOf({ ticket, task, project, since, until }) {
 }
 var newestLine = (task, file2) => task.files[0] === file2 ? [] : [`  newest file, ${fileLine(task.files[0])}`];
 var summaryLine = ({ summary }) => summary === "" ? [] : [`  summary: ${quote(summary)}`];
-function foundEntry(db, { task, file: best, closest, closeness }, query) {
+function foundEntry(db, { task, file: best, closest, closeness }, asked) {
   const candidates = [.../* @__PURE__ */ new Set([best, closest ?? best])];
   const matchIn = (find) => {
     for (const file3 of candidates) {
@@ -24791,19 +24851,19 @@ function foundEntry(db, { task, file: best, closest, closeness }, query) {
     }
     return void 0;
   };
-  const { file: file2, lines } = matchIn((candidate) => matchingLine(candidate, query)) ?? matchIn((candidate) => matchingSentence(db, candidate, query)) ?? withoutMatch(closest ?? best, closest !== void 0);
-  const near = file2 === closest ? [`closeness ${closeness.toFixed(2)}`] : [];
+  const { file: file2, lines } = matchIn((candidate) => matchingLine(candidate, asked)) ?? matchIn((candidate) => matchingSentence(db, candidate, asked)) ?? withoutMatch(closest ?? best, closest !== void 0);
+  const near = closeness === void 0 ? asked.byMeaning ? ["by words"] : [] : [`closeness ${closeness.toFixed(2)}${file2 === closest ? "" : " by another file"}`];
   return { dir: task.dir, lines: [`- ${taskName(task.name)}, ${fileLine(file2, ...near)}`, ...newestLine(task, file2), ...lines] };
 }
-function matchingLine({ path: path2 }, query) {
-  const place = bestLine(path2, query);
+function matchingLine({ path: path2 }, { query, weights }) {
+  const place = bestLine(path2, query, weights);
   if (!place) return void 0;
   const where = place.front ? "in the front matter" : place.heading === "" ? "above any heading" : `under "${quote(place.heading)}"`;
   return `  line ${place.line} ${where}: ${quote(place.text)}`;
 }
-function matchingSentence(db, { id }, query) {
+function matchingSentence(db, { id }, { query, weights }) {
   const { sentences: sentences2 } = sentenceReader(db)(id);
-  const shared = sharedWords(sentences2.map(({ text: text3 }) => text3), query);
+  const shared = sharedWords(sentences2.map(({ text: text3 }) => text3), query, weights);
   const most = shared.reduce((highest, one) => Math.max(highest, one), 0);
   if (most === 0) return void 0;
   const { label, text: text2 } = sentences2[shared.indexOf(most)];
@@ -24812,7 +24872,7 @@ function matchingSentence(db, { id }, query) {
 var withoutMatch = (file2, byMeaning) => ({
   file: file2,
   lines: [
-    byMeaning ? "  by meaning: no line of the file shares a word with the query" : "  the matching line is not in the file as it is now",
+    byMeaning ? "  by meaning: no line of the file shares a telling word with the query" : "  the matching line is not in the file as it is now",
     ...summaryLine(file2)
   ]
 });
@@ -24886,7 +24946,7 @@ var SCHEMAS = {
     limit
   }).refine(({ need, work }) => (need?.length ?? 0) + (work?.length ?? 0) > 0, "give at least one sentence in `need` or `work`"),
   search: external_exports.strictObject({
-    query: words.optional().describe("What to look for, in English: a question or keywords of three letters or more. Ticket keys and file names are found by `ticket` and `task`, not by this"),
+    query: words.optional().describe("What to look for, in English: a question or keywords of three letters or more. A single name or address, such as `checkout_url`, is looked up as it stands. Ticket keys and file names are found by `ticket` and `task`, not by this"),
     status: external_exports.enum(STATUSES, `must be one of ${STATUSES.join(", ")}`).optional().describe("Status of the newest file of the task"),
     ticket: filter.describe("The whole ticket key, in upper or lower case"),
     task: filter.describe("A part of the task key or of the file name"),
@@ -24960,7 +25020,7 @@ ${STILL_READING}`;
     },
     async search(input2) {
       const args = parse3(SCHEMAS.search, input2);
-      const vectors = args.query === void 0 ? void 0 : await vectorsOf([args.query]);
+      const vectors = args.query === void 0 || isForeign(args.query) ? void 0 : await vectorsOf([args.query]);
       return asOfNow(withMemory((db) => search(db, scope, args, vectors?.[0])));
     },
     history(input2) {

@@ -18,10 +18,11 @@ export interface Place {
 
 /**
  * The line of the file at `path` that shares the most words with `query`, by the tokenizer that
- * found the file; of equal ones the first, and one of the text before one of the front matter.
- * Undefined when no line shares a word or the file cannot be read.
+ * found the file, or those that weigh most by `weights`; of equal ones the first, and one of the
+ * text before one of the front matter. Undefined when no line shares a word that weighs anything or
+ * the file cannot be read.
  */
-export function bestLine(path: string, query: string): Place | undefined {
+export function bestLine(path: string, query: string, weights?: ReadonlyMap<string, number>): Place | undefined {
   let content: string;
   try {
     // A link that took the file's place could lead out of what the session sees.
@@ -35,7 +36,7 @@ export function bestLine(path: string, query: string): Place | undefined {
 
   let best = -1;
   let most = 0;
-  sharedWords(lines, query).forEach((shared, index) => {
+  sharedWords(lines, query, weights).forEach((shared, index) => {
     const instead = shared === most && shared > 0 && best <= fence && index > fence;
     if (shared > most || instead) {
       best = index;

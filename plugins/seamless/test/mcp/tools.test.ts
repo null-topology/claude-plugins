@@ -170,10 +170,11 @@ describe('search with a query', () => {
       `Tasks that match, the best of each group first. ${NOTES}`,
       'own',
       `- order-refunds, 2026-03-04, done, closeness 0.90: ~/${APP}/${HANDOFFS}/2026-03-04-order-refunds.md`,
-      '  by meaning: no line of the file shares a word with the query',
+      '  by meaning: no line of the file shares a telling word with the query',
       '  summary: Refunds are sent once',
     ]);
-    assert.deepEqual(names(lines), ['order-refunds', 'queue']);
+    // The queue, at 0.60, is no answer.
+    assert.deepEqual(names(lines), ['order-refunds']);
   });
 
   test('a sentence that stands beside the file only is shown as such, also when the file has it by meaning', async () => {
@@ -191,19 +192,63 @@ describe('search with a query', () => {
     assert.match((await home.lines('search', { query: 'muffins topic' })).at(-1)!, /^ {2}line \d+ under "Topic": # Topic$/);
   });
 
-  test('the file with the words is named, its closeness only when that is its own, and the newest file too', async () => {
+  test('the best line is that with the telling words, not that with the most', async () => {
+    const home = new Home();
+    home.write(APP, '2026-01-01-a.md', { body: '# One\nit is with the shop and for the best\nrefunds\n' });
+    for (let i = 2; i < 9; i++) home.write(APP, `2026-01-0${i}-c${i}.md`, { body: `with the shop and for the best ${i}\n` });
+    home.store([APP]);
+    const lines = await home.lines('search', { query: 'what is best with the refund and for the shop' });
+    assert.deepEqual(names(lines), ['2026-01-01-a']);
+    assert.equal(lines.at(-1), '  line 5 under "One": refunds');
+  });
+
+  test('which words are telling goes by the group of the hit, not by other projects', async () => {
+    const home = new Home();
+    home.write(APP, '2026-01-01-a.md', { body: '# One\nwith the shop\nrefunds\n' });
+    for (let i = 2; i < 9; i++) home.write(APP, `2026-01-0${i}-c${i}.md`, { body: `with the shop ${i}\n` });
+    // Elsewhere "refund" is in every file and "shop" in none.
+    for (let i = 1; i < 30; i++) home.write('work/other', `2026-02-${String(i).padStart(2, '0')}-d${i}.md`, { body: `refund ${i}\n` });
+    home.store([APP, 'work/other']);
+    const lines = await home.lines('search', { query: 'refund with the shop', limit: 1 });
+    assert.equal(lines[lines.findIndex((line) => line.startsWith('- 2026-01-01-a')) + 1], '  line 5 under "One": refunds');
+  });
+
+  test('says that a query has to be in English, and does not ask the model about another', async () => {
+    const home = threeProjects();
+    let asked = 0;
+    const embed: typeof embedAll = (...args) => {
+      asked += 1;
+      return embedAll(...args);
+    };
+    // "Lost payments" in Greek, and the same with a word that is in the files.
+    const greek = '\u03c7\u03b1\u03bc\u03ad\u03bd\u03b5\u03c2 \u03c0\u03bb\u03b7\u03c1\u03c9\u03bc\u03ad\u03c2';
+    const hint = 'Compared by words only: the language model knows English alone. Ask in English to search by meaning.';
+    assert.deepEqual(await home.lines('search', { query: greek }, {}, embed), ['No task matches.', hint]);
+    const lines = await home.lines('search', { query: `${greek} idempotency` }, {}, embed);
+    assert.deepEqual([lines[1], ...names(lines)], [hint, 'order-refunds']);
+    assert.equal(asked, 0);
+    await home.lines('search', { query: 'paiements perdus' }, {}, embed);
+    assert.equal(asked, 1);
+  });
+
+  test('the file with the words is named, how close it or another file of the task is, and the newest file too', async () => {
     const home = new Home();
     home.write(APP, '2026-01-01-a.md', { task: 'a', need: ['Near.'], body: 'zebra crossing\n' });
     home.write(APP, '2026-01-02-a.md', { task: 'a', need: ['Nearer.'], body: 'x\n' });
+    home.write(APP, '2026-01-02-b.md', 'A zebra crossing without sentences.\n');
     // These keep the first file in front: it alone has the words.
     for (let i = 3; i < 8; i++) home.write(APP, `2026-01-0${i}-c${i}.md`, { need: [`Far ${i}.`] });
     const far = Object.fromEntries([3, 4, 5, 6, 7].map((i) => [`Far ${i}.`, 0]));
     home.store([APP], { 'Near.': 0.6, 'Nearer.': 0.9, ...far });
-    assert.deepEqual((await home.lines('search', { query: 'zebra' }, {}, embedAll)).slice(2, 5), [
-      `- a, 2026-01-01, no status: ~/${APP}/${HANDOFFS}/2026-01-01-a.md`,
+    const lines = await home.lines('search', { query: 'zebra crossing' }, {}, embedAll);
+    assert.deepEqual(names(lines).sort(), ['2026-01-02-b', 'a']);
+    const at = lines.findIndex((line) => line.startsWith('- a,'));
+    assert.deepEqual(lines.slice(at, at + 3), [
+      `- a, 2026-01-01, no status, closeness 0.90 by another file: ~/${APP}/${HANDOFFS}/2026-01-01-a.md`,
       `  newest file, 2026-01-02, no status: ~/${APP}/${HANDOFFS}/2026-01-02-a.md`,
       '  line 6 above any heading: zebra crossing',
     ]);
+    assert.ok(lines.includes(`- 2026-01-02-b, 2026-01-02, no status, by words: ~/${APP}/${HANDOFFS}/2026-01-02-b.md`), lines.join('\n'));
   });
 
   test('a file that changed since it was stored gives its present line, or says that the words are gone', async () => {
@@ -685,6 +730,7 @@ describe('every tool', () => {
     const [, search, history] = TOOL_LIST;
     const { query } = search!.inputSchema.properties as Record<string, { description: string }>;
     assert.match(query!.description, /Ticket keys and file names are found by `ticket` and `task`, not by this/);
+    assert.match(query!.description, /A single name or address, such as `checkout_url`, is looked up as it stands/);
     assert.match(search!.description!, /where a line of the file shares a word with the query, the best line/);
     assert.match(history!.description!, /the summary of the newest file/);
   });

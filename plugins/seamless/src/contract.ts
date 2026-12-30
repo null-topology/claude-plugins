@@ -65,3 +65,9 @@ export const DIMENSIONS = 384;
  * help less often: from 0.85 about a third of such hints were useful, from 0.87 two thirds or more.
  */
 export const HINT_CLOSENESS: Readonly<Record<Group, number>> = { own: 0.85, above: 0.85, other: 0.87 };
+
+/**
+ * Closeness from which a handoff answers a query. The answer to a question was at 0.83 or more, the
+ * nearest handoff to a question about something else never above 0.81.
+ */
+export const SEARCH_CLOSENESS = 0.82;

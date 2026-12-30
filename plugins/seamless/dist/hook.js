@@ -1189,12 +1189,16 @@ var MAX_WORDS = 120;
 var damping = (length, average) => K1 * (1 - B + B * length / average);
 var sum = (values) => values.reduce((total, value) => total + value, 0);
 var wordsOf = (text) => [...new Set(text.match(/[\p{L}\p{N}]{3,}/gu)?.map((word) => word.toLowerCase()))];
-function readWords(db, table, text) {
-  const words = wordsOf(text).slice(0, MAX_WORDS);
+var namesOf = (text) => [...new Set(text.toLowerCase().split(/\s+/).flatMap((chunk) => {
+  const parts = new RegExp("\\p{L}['\u2019]\\p{L}", "u").test(chunk) ? [] : chunk.match(/[\p{L}\p{N}]+/gu) ?? [];
+  return parts.length > 1 ? [parts.join(" ")] : [];
+}))];
+function readWords(db, table, text, names = []) {
+  const terms = [...wordsOf(text).slice(0, MAX_WORDS), ...names.slice(0, MAX_WORDS)];
   const lengths = /* @__PURE__ */ new Map();
   const totals = db.prepare(`SELECT block FROM ${table}_data WHERE id = 1`).get();
   const [rows = 0, ...tokens] = totals ? varints(totals.block) : [];
-  if (words.length === 0 || rows === 0) return { lengths, counts: [] };
+  if (terms.length === 0 || rows === 0) return { terms: [], lengths, counts: [] };
   const average = sum(tokens) / rows;
   for (const row of db.prepare(`SELECT id, sz FROM ${table}_docsize`).iterate()) {
     const { id, sz } = row;
@@ -1204,14 +1208,14 @@ function readWords(db, table, text) {
   const select = db.prepare(
     `SELECT rowid AS id, bm25(${table}) / bm25(${table}, ${beyond}) AS part FROM ${table} WHERE ${table} MATCH ?`
   );
-  const counts = words.map((word) => {
+  const counts = terms.map((term) => {
     const count = /* @__PURE__ */ new Map();
-    for (const { id, part } of select.all(`"${word}"`)) {
+    for (const { id, part } of select.all(`"${term}"`)) {
       count.set(id, Math.max(1, Math.round(damping(lengths.get(id) ?? 0, average) * part / (1 - part))));
     }
     return count;
   });
-  return { lengths, counts };
+  return { terms, lengths, counts };
 }
 function scoreWords({ lengths, counts }, ids) {
   const average = sum(ids.map((id) => lengths.get(id) ?? 0)) / ids.length;
@@ -1227,19 +1231,30 @@ function scoreWords({ lengths, counts }, ids) {
   }
   return scores;
 }
-function sharedWords(texts, asked) {
+function sharedWords(texts, asked, weights) {
   const db = new (loadSqlite()).DatabaseSync(":memory:");
   try {
     db.exec(`CREATE VIRTUAL TABLE line USING fts5(text, tokenize='porter unicode61');
-      CREATE VIRTUAL TABLE word USING fts5vocab(line, instance)`);
+      CREATE VIRTUAL TABLE word USING fts5vocab(line, instance);
+      CREATE VIRTUAL TABLE asked USING fts5(text, tokenize='porter unicode61');
+      CREATE VIRTUAL TABLE form USING fts5vocab(asked, instance)`);
     const insert = db.prepare("INSERT INTO line (rowid, text) VALUES (?, ?)");
-    [...texts, wordsOf(asked).join(" ")].forEach((text, i) => insert.run(i, text));
+    texts.forEach((text, i) => insert.run(i, text));
+    const ask = db.prepare("INSERT INTO asked (rowid, text) VALUES (?, ?)");
+    const words = wordsOf(asked);
+    words.forEach((word, i) => ask.run(i, word));
+    const forms = /* @__PURE__ */ new Map();
+    for (const { doc, term } of db.prepare("SELECT doc, term FROM form").all()) {
+      forms.set(term, Math.max(forms.get(term) ?? 0, weights ? weights.get(words[doc]) ?? 0 : 1));
+    }
     const shared = new Array(texts.length).fill(0);
-    const rows = db.prepare(
-      `SELECT doc, count(DISTINCT term) AS count FROM word
-       WHERE term IN (SELECT term FROM word WHERE doc = ?) AND doc < ? GROUP BY doc`
-    ).all(texts.length, texts.length);
-    for (const { doc, count } of rows) shared[doc] = count;
+    const add = (ids, weight) => {
+      for (const { id } of ids) shared[id] += weight;
+    };
+    const having = db.prepare("SELECT DISTINCT doc AS id FROM word WHERE term = ?");
+    for (const [term, weight] of forms) if (weight > 0) add(having.all(term), weight);
+    const naming = db.prepare("SELECT rowid AS id FROM line WHERE line MATCH ?");
+    for (const name2 of weights ? namesOf(asked) : []) add(naming.all(`"${name2}"`), weights.get(name2) ?? 0);
     return shared;
   } finally {
     db.close();
@@ -1336,25 +1351,26 @@ function nearestSentences(db, file, query) {
 }
 
 // src/search/rank.ts
+var HAS_WORD = /[\p{L}\p{N}]/u;
 var RANK_OFFSET = 10;
 function rankSimilar(db, tasks, query) {
   const { subject = [], need = [], work = [], setting = [] } = query.lists;
-  return rank(db, tasks, "brief", [...subject, ...need, ...work, ...setting].join("\n"), queryVectors(query));
+  const text = [...subject, ...need, ...work, ...setting].join("\n");
+  return HAS_WORD.test(text) ? rank(db, tasks, readWords(db, "brief", text), queryVectors(query)) : /* @__PURE__ */ new Map();
 }
-function rank(db, tasks, table, text, vectors, passes = () => true) {
+function rank(db, tasks, words, vectors, passes = () => true, keep = (files) => files) {
   const ranked = /* @__PURE__ */ new Map();
-  if (!/[\p{L}\p{N}]/u.test(text)) return ranked;
-  const words = readWords(db, table, text);
   for (const group of GROUPS) {
     const taskOf = /* @__PURE__ */ new Map();
     for (const task of tasks) {
       if (task.group !== group) continue;
       for (const file of task.files) if (passes(file)) taskOf.set(file, task);
     }
-    const files = [...taskOf.keys()].sort(byDate);
-    const ids = files.map((file) => file.id);
+    const all = [...taskOf.keys()].sort(byDate);
+    const ids = all.map((file) => file.id);
     const scores = scoreWords(words, ids);
     const closeness = closenessOf(db, ids, vectors);
+    const files = keep(all, closeness);
     const byWords = ranksOf(files, scores);
     const byMeaning = ranksOf(files.filter((file) => closeness.has(file.id)), closeness);
     const joined = new Map(files.map(({ id }) => {

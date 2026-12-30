@@ -603,6 +603,11 @@ as a dated note, not an instruction; the note on the sentence lists quotes the s
 | `history` | one task from day to day, with its decisions and findings |
 | `unfinished` | the tasks nobody has closed, the longest untouched first |
 
+`search` leaves out what hardly matches; with the model, a query about something you never worked on
+usually finds nothing. Rare words count for more than common ones, and a single name or address, such
+as `checkout_url` or `10.20.0.7`, is looked up as it stands. The answer says how close a hit is by
+meaning, or that it was found by words.
+
 An answer has at most 20 tasks per group and 10,000 characters. When `unfinished` has more, it names
 the `skip` that shows the next ones. In the first moments of a session an answer may say that handoffs
 are still being read in.
@@ -708,7 +713,12 @@ Delete `~/.local/share/seamless`, or the directory in `SEAMLESS_DATA_DIR`, when 
 - **Old handoffs are found by words only.** Documents written before the sentence lists have none, so
   the memory finds them by the words in them and never names them in a hint.
 - **The model reads English.** What a question in another language finds by meaning says little; the
-  tools ask the session to word it in English.
+  tools ask the session to word it in English. A `search` query in another script, such as Greek, is
+  compared by words only, and the answer says so.
+- **The cut in `search` is a judgement too.** By meaning a handoff counts from a closeness of 0.82. This
+  rests on 53 questions with a known answer and 20 about something else, asked of one person's
+  handoffs. Without the model, or among handoffs without sentence lists, there is no such measure, and
+  a query about something else still finds files that share a word with it.
 - **Sentences travel between projects** unless the session that would see them has
   `SEAMLESS_ANCESTORS=0`, those from a cloned repository that carries its own handoffs included.
 - **The hint's thresholds are a judgement.** A task is named from a closeness of 0.85, one from another

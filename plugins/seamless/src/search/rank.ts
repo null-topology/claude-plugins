@@ -1,10 +1,10 @@
 /** Ranks visible tasks by words and by meaning, every group by itself. */
 
-import { GROUPS, type Group, type HandoffRow } from '../contract.ts';
+import { GROUPS, SEARCH_CLOSENESS, type Group, type HandoffRow } from '../contract.ts';
 import type { DatabaseSync } from '../store/sqlite.ts';
 import { cosine, queryVectors, sentenceReader, type Query } from './meaning.ts';
 import { byDate, type Task } from './tasks.ts';
-import { readWords, scoreWords } from './words.ts';
+import { coverageOf, namesOf, readWords, scoreWords, weighTerms, type Words } from './words.ts';
 
 export type { Query, Vectors } from './meaning.ts';
 
@@ -18,8 +18,17 @@ export interface Ranked {
   readonly closest: HandoffRow | undefined;
 }
 
+const HAS_WORD = /[\p{L}\p{N}]/u;
+
 /** Dampens the lead of the first ranks. */
 const RANK_OFFSET = 10;
+
+/** How far behind the closest file of its group a file may be to answer a query. */
+const CLOSENESS_SPAN = 0.05;
+/** The part of what the words of a query say with which a file answers it, however close it is. */
+const FULL_COVERAGE = 0.9;
+/** Without closeness: the part of the best coverage in its group that a file must have. */
+const COVERAGE_SPAN = 0.6;
 
 /**
  * Tasks like the one `query` describes, the best first. A task that shares no word with it and has
@@ -27,10 +36,16 @@ const RANK_OFFSET = 10;
  */
 export function rankSimilar(db: DatabaseSync, tasks: readonly Task[], query: Query): Map<Group, Ranked[]> {
   const { subject = [], need = [], work = [], setting = [] } = query.lists;
-  return rank(db, tasks, 'brief', [...subject, ...need, ...work, ...setting].join('\n'), queryVectors(query));
+  const text = [...subject, ...need, ...work, ...setting].join('\n');
+  // A vector of nothing is still close to something.
+  return HAS_WORD.test(text) ? rank(db, tasks, readWords(db, 'brief', text), queryVectors(query)) : new Map();
 }
 
-/** Tasks that match a free query, over the whole text of the files for which `passes` holds. */
+/**
+ * Tasks that match a free query, over the whole text of the files for which `passes` holds. Files
+ * that hardly match are left out: something is always the nearest. A single word or name is looked
+ * up, and its meaning counts only when no file has it.
+ */
 export function rankSearch(
   db: DatabaseSync,
   tasks: readonly Task[],
@@ -38,22 +53,50 @@ export function rankSearch(
   vector: Float32Array | undefined,
   passes: (file: HandoffRow) => boolean = () => true,
 ): Map<Group, Ranked[]> {
-  return rank(db, tasks, 'page', query, vector ? [vector] : [], passes);
+  if (!HAS_WORD.test(query)) return new Map();
+  const single = !/\s/.test(query.trim());
+  const words = readWords(db, 'page', query, namesOf(query));
+  const has = ({ id }: HandoffRow): boolean => words.counts.length > 0 && words.counts.every((count) => count.has(id));
+  const lookedUp = single && tasks.some(({ files }) => files.some((file) => passes(file) && has(file)));
+  return rank(db, tasks, words, vector && !lookedUp ? [vector] : [], passes, (files, closeness) => {
+    if (lookedUp) return files.filter(has);
+    const coverage = coverageOf(words, files.map(({ id }) => id));
+    const most = (scores: Scores): number => Math.max(0, ...scores.values());
+    // Sums of weights are off by a rounding error.
+    const least = Math.max(Number.MIN_VALUE, (closeness.size > 0 ? FULL_COVERAGE : COVERAGE_SPAN * most(coverage)) - 1e-9);
+    const near = Math.max(SEARCH_CLOSENESS, most(closeness) - CLOSENESS_SPAN);
+    return files.filter(({ id }) => coverage.get(id)! >= least || (closeness.get(id) ?? -1) >= near);
+  });
 }
 
+/**
+ * What each word and name of `query` says in a group, by how few of the files that `rankSearch`
+ * compares there have it.
+ */
+export function weightsOf(
+  db: DatabaseSync,
+  tasks: readonly Task[],
+  query: string,
+  passes: (file: HandoffRow) => boolean = () => true,
+): Map<Group, ReadonlyMap<string, number>> {
+  const words = readWords(db, 'page', query, namesOf(query));
+  return new Map(GROUPS.map((group) => {
+    const files = tasks.filter((task) => task.group === group).flatMap((task) => task.files.filter(passes));
+    const weights = weighTerms(words, files.map(({ id }) => id));
+    return [group, new Map(words.terms.map((term, i) => [term, weights[i]!]))];
+  }));
+}
+
+/** `keep` says which files of a group are ranked. */
 function rank(
   db: DatabaseSync,
   tasks: readonly Task[],
-  table: 'page' | 'brief',
-  text: string,
+  words: Words,
   vectors: readonly Float32Array[],
   passes: (file: HandoffRow) => boolean = () => true,
+  keep: (files: readonly HandoffRow[], closeness: Scores) => readonly HandoffRow[] = (files) => files,
 ): Map<Group, Ranked[]> {
   const ranked = new Map<Group, Ranked[]>();
-  // A vector of nothing is still close to something.
-  if (!/[\p{L}\p{N}]/u.test(text)) return ranked;
-
-  const words = readWords(db, table, text);
   for (const group of GROUPS) {
     const taskOf = new Map<HandoffRow, Task>();
     for (const task of tasks) {
@@ -61,10 +104,11 @@ function rank(
       for (const file of task.files) if (passes(file)) taskOf.set(file, task);
     }
     // Sorting is stable, so this order also settles every tie below.
-    const files = [...taskOf.keys()].sort(byDate);
-    const ids = files.map((file) => file.id);
+    const all = [...taskOf.keys()].sort(byDate);
+    const ids = all.map((file) => file.id);
     const scores = scoreWords(words, ids);
     const closeness = closenessOf(db, ids, vectors);
+    const files = keep(all, closeness);
 
     const byWords = ranksOf(files, scores);
     const byMeaning = ranksOf(files.filter((file) => closeness.has(file.id)), closeness);

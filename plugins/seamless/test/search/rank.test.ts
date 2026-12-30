@@ -273,20 +273,99 @@ describe('rankSearch', () => {
   addHandoff(db, { path: `${OWN}/2026-01-02-a.md`, task: 'a', body: 'zebra zebra zebra' });
   addHandoff(db, { path: `${OWN}/2026-01-03-b.md`, title: 'Zebra', lists: { need: ['A striped horse is lost.'] } });
   addHandoff(db, { path: `${OWN}/2026-01-04-c.md`, title: 'Lion' });
-  addVector(db, 'A striped horse is lost.', at(0.6));
+  addVector(db, 'A striped horse is lost.', at(0.9));
   const tasks = visibleTasks(db, scopeOf(), all);
 
   test('finds words of the body and the title, and by meaning with the query as one sentence', () => {
     assert.deepEqual(rankSearch(db, tasks, 'zebra', undefined).get('own')?.map((hit) => hit.task.name).sort(), ['2026-01-03-b', 'a']);
     const byMeaning = rankSearch(db, tasks, 'pferd', unit(1)).get('own')!;
     assert.deepEqual(byMeaning.map((hit) => hit.task.name), ['2026-01-03-b']);
-    assert.ok(Math.abs(byMeaning[0]!.closeness! - 0.6) < 1e-6);
+    assert.ok(Math.abs(byMeaning[0]!.closeness! - 0.9) < 1e-6);
   });
 
   test('looks only at files that pass', () => {
     const ranked = rankSearch(db, tasks, 'zebra', undefined, (file) => file.date === '2026-01-01').get('own')!;
     assert.deepEqual(ranked.map((hit) => hit.file.file), ['2026-01-01-a.md']);
     assert.deepEqual(rankSearch(db, tasks, 'zebra', undefined, () => false), new Map());
+  });
+});
+
+describe('rankSearch leaves out what hardly matches', () => {
+  /** Handoffs named n0, n1 ... by their bodies, each with its cosine to `unit(1)` or without a vector. */
+  function library(...files: readonly (readonly [body: string, cosine?: number])[]): DatabaseSync {
+    const db = memoryDatabase();
+    files.forEach(([body, cosine], i) => {
+      const lists = cosine === undefined ? {} : { need: [`sentence${i}`] };
+      addHandoff(db, { path: `${OWN}/2026-01-${10 + i}-n${i}.md`, body, lists });
+      if (cosine !== undefined) addVector(db, `sentence${i}`, at(cosine));
+    });
+    return db;
+  }
+  const find = (db: DatabaseSync, query: string, model: 'model' | 'no model' = 'model') =>
+    names(rankSearch(db, visibleTasks(db, scopeOf(), all), query, model === 'model' ? unit(1) : undefined)).sort();
+  const filler = (count: number, body = 'with the and for', cosine = 0.7) =>
+    Array.from({ length: count }, () => [body, cosine] as const);
+
+  test('a query about nothing that is stored finds nothing, also when common words are shared', () => {
+    assert.deepEqual(find(library(...filler(20)), 'bread with rye and for the oven'), []);
+    assert.deepEqual(find(library(...filler(20)), 'bread with rye and for the oven', 'no model'), []);
+  });
+
+  test('by meaning a file counts from 0.82 on, and not far behind the closest', () => {
+    assert.deepEqual(find(library(['x', 0.83], ['x', 0.81]), 'lost charge'), ['n0']);
+    assert.deepEqual(find(library(['x', 0.95], ['x', 0.91], ['x', 0.89]), 'lost charge'), ['n0', 'n1']);
+  });
+
+  test('a file with nearly all that the query says counts whatever its closeness, one with a part of it does not', () => {
+    const db = library(['the worker loses a charge', 0.6], ['the worker loses a charge'], ['a worker', 0.6], ['a worker'], ...filler(20));
+    assert.deepEqual(find(db, 'the worker loses the charge'), ['n0', 'n1']);
+  });
+
+  test('without the model the half of the words that says more is enough', () => {
+    const db = library(['the worker loses a charge'], ['a charge is lost by some worker'], ['the shop'], ...filler(20));
+    assert.deepEqual(find(db, 'the worker loses charge', 'no model'), ['n0', 'n1']);
+  });
+
+  test('the same holds with the model in a group where no file has a vector', () => {
+    const old = Array.from({ length: 20 }, () => ['with the and for'] as const);
+    assert.deepEqual(find(library(['the worker loses a charge'], ['a charge is lost by some worker'], ['the shop'], ...old), 'the worker loses charge'), ['n0', 'n1']);
+  });
+
+  test('a word that every file has is still found when the query says nothing else', () => {
+    assert.equal(find(library(...filler(12, 'payment')), 'payment').length, 12);
+  });
+
+  test('a single name is looked up as it stands, and by meaning only when no file has it', () => {
+    const db = library(
+      ['reads checkout_url twice', 0.6], ['the url of a checkout', 0.95], ['host 10.20.0.7 is down', 0.6], ['7 of 10 hosts, 20 more', 0.95],
+      ...filler(20),
+    );
+    assert.deepEqual(find(db, 'checkout_url'), ['n0']);
+    assert.deepEqual(find(db, '`checkout_url`,'), ['n0']);
+    assert.deepEqual(find(db, 'checkout-url', 'no model'), ['n0']);
+    assert.deepEqual(find(db, '10.20.0.7'), ['n2']);
+    assert.deepEqual(find(db, 'refund_url'), ['n1', 'n3']);
+  });
+
+  test('a name of many parts is not answered by a file that has the parts alone', () => {
+    const parts = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'iota', 'kappa', 'lambda', 'omicron', 'rho', 'sigma', 'tau', 'omega'];
+    const db = library([`reads ${parts.join('_')}`, 0.6], [[...parts].reverse().join(' '), 0.95], ...filler(20));
+    assert.deepEqual(find(db, parts.join('_')), ['n0']);
+    assert.deepEqual(find(db, parts.join('_'), 'no model'), ['n0']);
+  });
+
+  test('a file exactly at the least part of the words is an answer', () => {
+    // Equal weights: three of five words, then nine of ten.
+    const few = library(['alpha beta gamma delta epsilon'], ['alpha beta gamma'], ['delta epsilon'], ...filler(8));
+    assert.deepEqual(find(few, 'alpha beta gamma delta epsilon', 'no model'), ['n0', 'n1']);
+    const numbers = Array.from({ length: 10 }, (_, i) => `${100 + i}`);
+    const most = library([numbers.slice(0, 9).join(' '), 0], [numbers[9]!, 0], ['x', 0]);
+    assert.deepEqual(find(most, numbers.join(' ')), ['n0']);
+  });
+
+  test('an apostrophe makes no name', () => {
+    const db = library(['the worker does not lose charges', 0.6], ['x', 0.6], ...filler(20));
+    assert.deepEqual(find(db, "worker's charges"), ['n0']);
   });
 });
 
