@@ -24206,7 +24206,7 @@ var Server = class extends Protocol {
 // package.json
 var package_default = {
   name: "seamless",
-  version: "0.8.1",
+  version: "0.8.2",
   description: "Claude Code plugin that keeps a living handoff per task and finds earlier ones by words and by meaning.",
   license: "MIT",
   private: true,
@@ -24585,6 +24585,7 @@ var RANK_OFFSET = 10;
 var CLOSENESS_SPAN = 0.05;
 var FULL_COVERAGE = 0.9;
 var COVERAGE_SPAN = 0.6;
+var LEAST_COVERAGE = 0.25;
 function rankSimilar(db, tasks, query) {
   const { subject = [], need = [], work = [], setting = [] } = query.lists;
   const text2 = [...subject, ...need, ...work, ...setting].join("\n");
@@ -24600,9 +24601,13 @@ function rankSearch(db, tasks, query, vector, passes = () => true) {
     if (lookedUp) return files.filter(has);
     const coverage = coverageOf(words2, files.map(({ id }) => id));
     const most = (scores) => Math.max(0, ...scores.values());
-    const least = Math.max(Number.MIN_VALUE, (closeness.size > 0 ? FULL_COVERAGE : COVERAGE_SPAN * most(coverage)) - 1e-9);
+    const spoken = Math.max(vector ? LEAST_COVERAGE : 0, COVERAGE_SPAN * most(coverage));
     const near = Math.max(SEARCH_CLOSENESS, most(closeness) - CLOSENESS_SPAN);
-    return files.filter(({ id }) => coverage.get(id) >= least || (closeness.get(id) ?? -1) >= near);
+    return files.filter(({ id }) => {
+      const close = closeness.get(id);
+      if (close !== void 0 && close >= near) return true;
+      return coverage.get(id) >= Math.max(Number.MIN_VALUE, (close === void 0 ? spoken : FULL_COVERAGE) - 1e-9);
+    });
   });
 }
 function weightsOf(db, tasks, query, passes = () => true) {

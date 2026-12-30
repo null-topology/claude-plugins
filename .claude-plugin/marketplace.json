@@ -11,7 +11,7 @@
     {
       "name": "seamless",
       "description": "Seamless sessions: /clear at any time and the next session carries on. A living handoff document with a fixed front matter and heading contract, one file per task per day, a skill that restores it, and a local memory of all handoffs: a new task hears of similar earlier work, also from other projects, and four tools find past tasks by meaning, word, date, status or ticket. The memory stays on this computer; SEAMLESS_ANCESTORS=0 limits a session to its own project.",
-      "version": "0.8.1",
+      "version": "0.8.2",
       "author": {
         "name": "null-topology"
       },

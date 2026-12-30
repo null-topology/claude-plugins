@@ -27,8 +27,13 @@ const RANK_OFFSET = 10;
 const CLOSENESS_SPAN = 0.05;
 /** The part of what the words of a query say with which a file answers it, however close it is. */
 const FULL_COVERAGE = 0.9;
-/** Without closeness: the part of the best coverage in its group that a file must have. */
+/** For a file without closeness: the part of the best coverage in its group that it must have. */
 const COVERAGE_SPAN = 0.6;
+/**
+ * And, when the model was asked, the least coverage: a query about something else seldom gets there.
+ * Without the model a query may be in another script and share no more than a name with its answer.
+ */
+const LEAST_COVERAGE = 0.25;
 
 /**
  * Tasks like the one `query` describes, the best first. A task that shares no word with it and has
@@ -62,10 +67,15 @@ export function rankSearch(
     if (lookedUp) return files.filter(has);
     const coverage = coverageOf(words, files.map(({ id }) => id));
     const most = (scores: Scores): number => Math.max(0, ...scores.values());
-    // Sums of weights are off by a rounding error.
-    const least = Math.max(Number.MIN_VALUE, (closeness.size > 0 ? FULL_COVERAGE : COVERAGE_SPAN * most(coverage)) - 1e-9);
+    // Decided for each file: one with a closeness must not raise what those without one need.
+    const spoken = Math.max(vector ? LEAST_COVERAGE : 0, COVERAGE_SPAN * most(coverage));
     const near = Math.max(SEARCH_CLOSENESS, most(closeness) - CLOSENESS_SPAN);
-    return files.filter(({ id }) => coverage.get(id)! >= least || (closeness.get(id) ?? -1) >= near);
+    return files.filter(({ id }) => {
+      const close = closeness.get(id);
+      if (close !== undefined && close >= near) return true;
+      // Sums of weights are off by a rounding error.
+      return coverage.get(id)! >= Math.max(Number.MIN_VALUE, (close === undefined ? spoken : FULL_COVERAGE) - 1e-9);
+    });
   });
 }
 

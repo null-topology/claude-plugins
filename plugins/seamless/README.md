@@ -717,8 +717,9 @@ Delete `~/.local/share/seamless`, or the directory in `SEAMLESS_DATA_DIR`, when 
   compared by words only, and the answer says so.
 - **The cut in `search` is a judgement too.** By meaning a handoff counts from a closeness of 0.82. This
   rests on 53 questions with a known answer and 20 about something else, asked of one person's
-  handoffs. Without the model, or among handoffs without sentence lists, there is no such measure, and
-  a query about something else still finds files that share a word with it.
+  handoffs. A handoff without sentence lists has no such measure and counts from a quarter of what the
+  words of the query say, so a query about something else may still find one that shares a few words
+  with it. Without the model a single shared word can be enough.
 - **Sentences travel between projects** unless the session that would see them has
   `SEAMLESS_ANCESTORS=0`, those from a cloned repository that carries its own handoffs included.
 - **The hint's thresholds are a judgement.** A task is named from a closeness of 0.85, one from another

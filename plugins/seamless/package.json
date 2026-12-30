@@ -1,6 +1,6 @@
 {
   "name": "seamless",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Claude Code plugin that keeps a living handoff per task and finds earlier ones by words and by meaning.",
   "license": "MIT",
   "private": true,

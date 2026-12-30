@@ -331,6 +331,23 @@ describe('rankSearch leaves out what hardly matches', () => {
     assert.deepEqual(find(library(['the worker loses a charge'], ['a charge is lost by some worker'], ['the shop'], ...old), 'the worker loses charge'), ['n0', 'n1']);
   });
 
+  test('a file with a vector beside files without one hides none of them', () => {
+    const old = [['we chose a roofer for the boathouse'], ...Array.from({ length: 8 }, () => ['done, nothing is left'] as const)] as const;
+    for (const query of ['boathouse roofer', 'roofer chosen for the boathouse', 'which firm did we choose for the boathouse']) {
+      assert.deepEqual(find(library(...old), query), ['n0'], query);
+      assert.deepEqual(find(library(...old, ['a greeting', 0.7]), query), ['n0'], query);
+    }
+  });
+
+  test('with the model a file without a vector needs a quarter of what the query says', () => {
+    const old = Array.from({ length: 20 }, () => ['with the and for'] as const);
+    for (const db of [library(['a loaf'], ...old), library(['a loaf'], ...old, ['x', 0.7])]) {
+      assert.deepEqual(find(db, 'a loaf of bread with rye flour from the oven'), []);
+      assert.deepEqual(find(db, 'a loaf of bread with rye flour from the oven', 'no model'), ['n0']);
+      assert.deepEqual(find(db, 'a loaf of bread'), ['n0']);
+    }
+  });
+
   test('a word that every file has is still found when the query says nothing else', () => {
     assert.equal(find(library(...filler(12, 'payment')), 'payment').length, 12);
   });
