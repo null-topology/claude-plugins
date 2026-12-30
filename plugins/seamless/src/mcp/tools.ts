@@ -95,7 +95,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     'Find earlier tasks like the one you are about to start. Call it before the first step of a new task, as soon as its scope is clear. '
     + 'Describe the task in short English sentences, at least one in `need` or `work`, each understandable alone and without names, dates or ticket keys. '
     + 'Returns, for this project, the directories above it and other projects, the closest tasks with date, status, path, decisions and findings. '
-    + 'A closeness of 0.85 or more usually means related work. Read the file of a close one before you repeat its work.',
+    + 'A closeness of 0.85 or more, in another project 0.87, usually means related work. Read the file of a close one before you repeat its work.',
   search:
     'Search the handoffs of earlier sessions by an English query, by status, ticket, task, project or date, or by several of these at once. '
     + 'Call it when the user refers to past work or you need to know what was done, decided or found. '

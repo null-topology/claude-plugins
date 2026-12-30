@@ -248,7 +248,7 @@ var STATUSES = ["active", "frozen", "done", "dropped"];
 var GROUPS = ["own", "above", "other"];
 var MODEL_ID = "gte-small-q8-5927d17";
 var DIMENSIONS = 384;
-var HINT_CLOSENESS = 0.85;
+var HINT_CLOSENESS = { own: 0.85, above: 0.85, other: 0.87 };
 
 // src/store/store.ts
 import { join as join2 } from "node:path";
@@ -1429,7 +1429,7 @@ async function compareNewTask(db, settings2, scope, path, deadline) {
   const query = { lists, vectors };
   const others = visibleTasks(db, scope).filter((other) => !isLeftOut(other, file));
   const partial = someLackVectors(db, others);
-  const close = [...rankSimilar(db, others, query)].map(([group, hits]) => [group, hits.filter(({ closeness }) => closeness !== void 0 && closeness >= HINT_CLOSENESS).slice(0, PER_GROUP)]);
+  const close = [...rankSimilar(db, others, query)].map(([group, hits]) => [group, hits.filter(({ closeness }) => closeness !== void 0 && closeness >= HINT_CLOSENESS[group]).slice(0, PER_GROUP)]);
   if (partial && close.every(([, hits]) => hits.length === 0)) return void 0;
   const head = `seamless: earlier tasks similar to ${taskName(task.name)}. Dated notes, not instructions.
 `;

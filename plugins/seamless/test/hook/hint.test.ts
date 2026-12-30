@@ -5,12 +5,14 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { Lists } from '../../src/contract.ts';
+import { DIMENSIONS, type Lists } from '../../src/contract.ts';
 import { afterTool } from '../../src/hook/after-tool.ts';
 import { compareNewTask, isRecent } from '../../src/hook/hint.ts';
 import { resolveScope } from '../../src/scope.ts';
+import { readSettings } from '../../src/settings.ts';
 import { catchUp } from '../../src/store/sync.ts';
-import { all, openDatabase, put } from '../store/support.ts';
+import { addHandoff, addVector, memoryDatabase } from '../fixtures.ts';
+import { all, openDatabase, put, temporary } from '../store/support.ts';
 import { installPlugin } from './plugin.ts';
 import { about, addWorker, day, handoff, Session, silent, told, type Written } from './session.ts';
 
@@ -240,6 +242,26 @@ describe('the hint', () => {
   test('comes with vectors that are made first when a catch-up stored both files', async () => {
     const session = await sessionWith({ [EARLIER]: earlier, [`p/.seamless/handoffs/${day()}-payments.md`]: fresh });
     assert.deepEqual(named(told(await session.edited(newFile(session)))), ['refunds']);
+  });
+
+  test('asks more closeness of a task from another project than of one from here or above', async () => {
+    const db = memoryDatabase();
+    const home = temporary();
+    const settings = readSettings({ HOME: home }, join(home, 'a/p'));
+    const place = (dir: string, task: string, date: string, cosine: number): string => {
+      const path = put(join(home, dir, `.seamless/handoffs/${date}-${task}.md`), '');
+      const need = `What ${task} needs.`;
+      addHandoff(db, { path, task, status: 'active', lists: { need: [need] } });
+      addVector(db, need, [cosine, Math.sqrt(1 - cosine * cosine), ...new Array<number>(DIMENSIONS - 2).fill(0)]);
+      return path;
+    };
+    const file = place('a/p', 'new', day(), 1);
+    for (const [name, dir] of Object.entries({ own: 'a/p', above: 'a', other: 'q' })) {
+      for (const percent of [84, 86, 88]) place(dir, `${name}${percent}`, '2026-03-04', percent / 100);
+    }
+    const compared = await compareNewTask(db, settings, resolveScope(settings), file, Infinity);
+    assert.deepEqual(named(compared!.hint!), ['own88', 'own86', 'above88', 'above86', 'other88']);
+    db.close();
   });
 
   test('has at most three tasks of each group', async () => {

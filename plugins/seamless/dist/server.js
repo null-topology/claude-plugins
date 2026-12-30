@@ -24205,7 +24205,7 @@ var Server = class extends Protocol {
 // package.json
 var package_default = {
   name: "seamless",
-  version: "0.8.0",
+  version: "0.8.1",
   description: "Claude Code plugin that keeps a living handoff per task and finds earlier ones by words and by meaning.",
   license: "MIT",
   private: true,
@@ -24906,7 +24906,7 @@ var SCHEMAS = {
   })
 };
 var DESCRIPTIONS = {
-  similar: "Find earlier tasks like the one you are about to start. Call it before the first step of a new task, as soon as its scope is clear. Describe the task in short English sentences, at least one in `need` or `work`, each understandable alone and without names, dates or ticket keys. Returns, for this project, the directories above it and other projects, the closest tasks with date, status, path, decisions and findings. A closeness of 0.85 or more usually means related work. Read the file of a close one before you repeat its work.",
+  similar: "Find earlier tasks like the one you are about to start. Call it before the first step of a new task, as soon as its scope is clear. Describe the task in short English sentences, at least one in `need` or `work`, each understandable alone and without names, dates or ticket keys. Returns, for this project, the directories above it and other projects, the closest tasks with date, status, path, decisions and findings. A closeness of 0.85 or more, in another project 0.87, usually means related work. Read the file of a close one before you repeat its work.",
   search: "Search the handoffs of earlier sessions by an English query, by status, ticket, task, project or date, or by several of these at once. Call it when the user refers to past work or you need to know what was done, decided or found. With a query it returns the best matching tasks, each with its path and, where a line of the file shares a word with the query, the best line with its number and heading; without one, all tasks that pass the filters, newest first, with their summaries.",
   history: "Show how one task went from day to day: its handoff files, newest first, with status, decisions and findings, and the summary of the newest file. Call it with a path from another answer before you continue or repeat that work.",
   unfinished: "List the tasks nobody has closed, the longest untouched first: those whose newest handoff is active, or frozen without a next one. Call it when the user asks what is still open or wants to tidy up."

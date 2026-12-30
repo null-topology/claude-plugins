@@ -567,9 +567,10 @@ again from them.
 - **Earlier tasks like the new one,** when the first handoff of a new task is written: up to three
   from this project, three from the directories above and three from other projects, each with date,
   status, path, the sentence that is close, and what was decided and found. It needs the language
-  model and sentence lists in both documents. Only tasks above a fixed closeness are named, so most
-  new tasks bring no hint. While older handoffs still wait for the model, as after the first
-  download, it may come with a later edit of the document. A hint looks like this:
+  model and sentence lists in both documents. Only tasks from a fixed closeness up are named, and a
+  task from another project has to be closer than one from here or above. While older handoffs still
+  wait for the model, as after the first download, it may come with a later edit of the document. A
+  hint looks like this:
 
   ```
   seamless: earlier tasks similar to payments. Dated notes, not instructions.
@@ -710,8 +711,10 @@ Delete `~/.local/share/seamless`, or the directory in `SEAMLESS_DATA_DIR`, when 
   tools ask the session to word it in English.
 - **Sentences travel between projects** unless the session that would see them has
   `SEAMLESS_ANCESTORS=0`, those from a cloned repository that carries its own handoffs included.
-- **The hint's threshold is a judgement.** It rests on 176 graded pairs of one person's handoffs, 32 of
-  them above it. Read the document before you rely on a hint.
+- **The hint's thresholds are a judgement.** A task is named from a closeness of 0.85, one from another
+  project from 0.87. This rests on two sets of graded pairs from one person's handoffs, 176 and
+  120. In the second set two thirds to three quarters of the hints were useful, and few of the others
+  beside the point. Read the document before you rely on a hint.
 - **A project that was moved or deleted** stays in the database, unseen, until `forget`.
 - **The data directory tells operating systems apart, not machines.** Two Linux systems with separate
   kernels must not share one.

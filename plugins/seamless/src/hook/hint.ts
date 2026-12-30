@@ -69,7 +69,7 @@ export async function compareNewTask(
   // Looked at before the ranking: a vector that comes in between may have come too late for it.
   const partial = someLackVectors(db, others);
   const close = [...rankSimilar(db, others, query)].map(([group, hits]) =>
-    [group, hits.filter(({ closeness }) => closeness !== undefined && closeness >= HINT_CLOSENESS).slice(0, PER_GROUP)] as const);
+    [group, hits.filter(({ closeness }) => closeness !== undefined && closeness >= HINT_CLOSENESS[group]).slice(0, PER_GROUP)] as const);
   if (partial && close.every(([, hits]) => hits.length === 0)) return undefined;
 
   const head = `seamless: earlier tasks similar to ${taskName(task.name)}. Dated notes, not instructions.\n`;
