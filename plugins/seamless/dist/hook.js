@@ -762,7 +762,7 @@ var LAST_FENCE = 120;
 var LAST_KEY_UNFENCED = 40;
 var ESCAPES = { '"': '"', "\\": "\\", t: "	", n: "\n", r: "\r" };
 var isBlank = (c) => c === " " || c === "	";
-var withoutNul = (text) => text.replaceAll("\0", "�");
+var withoutNul = (text) => text.replaceAll("\0", "\uFFFD");
 function trim(text) {
   let start2 = 0;
   let end = text.length;
@@ -1260,11 +1260,11 @@ function varints(bytes) {
 
 // src/search/present.ts
 var MAX_QUOTE = 300;
-var withoutTags = (text) => text.replace(new RegExp("<(?=\\p{Cf}*(?: ?\\/|\\p{L}))", "gu"), "‹");
+var withoutTags = (text) => text.replace(new RegExp("<(?=\\p{Cf}*(?: ?\\/|\\p{L}))", "gu"), "\u2039");
 function quote(text) {
   const line = withoutTags(text.replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/[\p{Cf}\p{Cs}]/gu, "")).trim();
   if (line.length <= MAX_QUOTE) return line;
-  return `${line.slice(0, MAX_QUOTE - 1).replace(new RegExp("\\p{Cs}$", "u"), "")}…`;
+  return `${line.slice(0, MAX_QUOTE - 1).replace(new RegExp("\\p{Cs}$", "u"), "")}\u2026`;
 }
 function taskName(name2) {
   const line = quote(name2);
@@ -1300,7 +1300,7 @@ function layOut(entries, maxChars) {
   return { text, shown, left };
 }
 var projectOf = (dir) => dir.replace(/\/\.seamless\/handoffs$/, "") || "/";
-var onLine = (path) => withoutTags(path.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "�"));
+var onLine = (path) => withoutTags(path.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD"));
 var fileLine = (file, ...more) => `${[quote(file.date) || "no date", quote(file.status) || "no status", ...more].join(", ")}: ${onLine(file.path)}`;
 function linesOf(db, hit, query, withCloseness) {
   const { task, closeness } = hit;
@@ -1490,7 +1490,7 @@ function flawsOf(text, ticket) {
 }
 function excerpt(text, most) {
   const line = quote(text);
-  return line.length <= most ? line : `${line.slice(0, most - 1).replace(new RegExp("\\p{Cs}$", "u"), "")}…`;
+  return line.length <= most ? line : `${line.slice(0, most - 1).replace(new RegExp("\\p{Cs}$", "u"), "")}\u2026`;
 }
 function fieldsNote(file, sentences) {
   if (file.status !== "active") return void 0;

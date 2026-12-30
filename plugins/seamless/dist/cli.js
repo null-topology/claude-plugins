@@ -519,8 +519,8 @@ var SUFFIX = "/.seamless/handoffs";
 var PRUNED = /* @__PURE__ */ new Set([".git", "node_modules", "worktrees", ".worktrees", ".terraform", "vendor"]);
 
 // src/search/present.ts
-var withoutTags = (text) => text.replace(new RegExp("<(?=\\p{Cf}*(?: ?\\/|\\p{L}))", "gu"), "‹");
-var onLine = (path) => withoutTags(path.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "�"));
+var withoutTags = (text) => text.replace(new RegExp("<(?=\\p{Cf}*(?: ?\\/|\\p{L}))", "gu"), "\u2039");
+var onLine = (path) => withoutTags(path.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD"));
 
 // src/store/explain.ts
 function variableFor({ dataDir, home }) {
@@ -565,7 +565,7 @@ var LAST_FENCE = 120;
 var LAST_KEY_UNFENCED = 40;
 var ESCAPES = { '"': '"', "\\": "\\", t: "	", n: "\n", r: "\r" };
 var isBlank = (c) => c === " " || c === "	";
-var withoutNul = (text) => text.replaceAll("\0", "�");
+var withoutNul = (text) => text.replaceAll("\0", "\uFFFD");
 function trim(text) {
   let start = 0;
   let end = text.length;

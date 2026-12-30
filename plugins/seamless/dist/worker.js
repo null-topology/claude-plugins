@@ -852,9 +852,9 @@ var Precompiled = class extends Normalizer_default {
       /[\u0009\u000A\u000C\u000D\u00A0\u1680\u2000-\u200F\u2028\u2029\u202F\u205F\u2581\u3000\uFEFF\uFFFD]/gm,
       " "
     );
-    if (text.includes("～")) {
-      const parts = text.split("～");
-      text = parts.map((part) => part.normalize("NFKC")).join("～");
+    if (text.includes("\uFF5E")) {
+      const parts = text.split("\uFF5E");
+      text = parts.map((part) => part.normalize("NFKC")).join("\uFF5E");
     } else {
       text = text.normalize("NFKC");
     }
@@ -1062,12 +1062,12 @@ var BYTES_TO_UNICODE = (() => {
       (_, i) => i + "!".charCodeAt(0)
     ),
     ...Array.from(
-      { length: "¬".charCodeAt(0) - "¡".charCodeAt(0) + 1 },
-      (_, i) => i + "¡".charCodeAt(0)
+      { length: "\xAC".charCodeAt(0) - "\xA1".charCodeAt(0) + 1 },
+      (_, i) => i + "\xA1".charCodeAt(0)
     ),
     ...Array.from(
-      { length: "ÿ".charCodeAt(0) - "®".charCodeAt(0) + 1 },
-      (_, i) => i + "®".charCodeAt(0)
+      { length: "\xFF".charCodeAt(0) - "\xAE".charCodeAt(0) + 1 },
+      (_, i) => i + "\xAE".charCodeAt(0)
     )
   ];
   const cs = bs2.slice();
@@ -1138,7 +1138,7 @@ var Metaspace = class extends PreTokenizer_default {
    */
   constructor(config) {
     super();
-    this.replacement = config.replacement ?? "▁";
+    this.replacement = config.replacement ?? "\u2581";
     this.str_rep = config.str_rep || this.replacement;
     this.prepend_scheme = config.prepend_scheme ?? "always";
   }
@@ -2542,7 +2542,7 @@ var Metaspace2 = class extends Decoder_default {
    */
   constructor(config) {
     super(config);
-    this.replacement = config.replacement ?? "▁";
+    this.replacement = config.replacement ?? "\u2581";
   }
   decode_chain(tokens) {
     const result = [];

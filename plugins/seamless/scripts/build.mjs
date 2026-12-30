@@ -19,7 +19,9 @@ export async function bundle(outdir) {
     platform: 'node',
     target: 'node22',
     format: 'esm',
-    charset: 'utf8',
+    // Letters outside ASCII become \u escapes: bundled libraries bring messages in many languages,
+    // and a repository that takes in dist/ may check its files for foreign scripts.
+    charset: 'ascii',
     logLevel: 'warning',
     metafile: true,
     entryPoints: [
