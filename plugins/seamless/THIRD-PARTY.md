@@ -281,7 +281,7 @@ SOFTWARE.
 
 ## zod 4.6.7
 
-In `dist/server.js`. Source: <https://github.com/colinhacks/zod>.
+In `dist/server.js`, of its error messages only the English ones. Source: <https://github.com/colinhacks/zod>.
 
 ```text
 MIT License

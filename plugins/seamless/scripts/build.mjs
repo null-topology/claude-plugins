@@ -10,6 +10,17 @@ import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
+// zod exports its messages in all languages as one object, so esbuild would keep every one of them.
+// Nothing here switches the language: only the English messages go in.
+const zodInEnglish = {
+  name: 'zod-in-english',
+  setup({ onLoad }) {
+    onLoad({ filter: /[\\/]zod[\\/]v4[\\/]locales[\\/]index\.js$/ }, () => ({
+      contents: "export { default as en } from './en.js';\n",
+    }));
+  },
+};
+
 /** Builds into `outdir` and returns esbuild's metafile: what went into which bundle. */
 export async function bundle(outdir) {
   const { metafile } = await build({
@@ -19,9 +30,9 @@ export async function bundle(outdir) {
     platform: 'node',
     target: 'node22',
     format: 'esm',
-    // Letters outside ASCII become \u escapes: bundled libraries bring messages in many languages,
-    // and a repository that takes in dist/ may check its files for foreign scripts.
+    // Letters outside ASCII become \u escapes, so dist/ reads the same in any encoding.
     charset: 'ascii',
+    plugins: [zodInEnglish],
     logLevel: 'warning',
     metafile: true,
     entryPoints: [

@@ -59,6 +59,12 @@ describe('bundles', () => {
     }
   });
 
+  test('hold the messages of zod in English only', () => {
+    const inputs = Object.values(metafile.outputs).flatMap((output) => Object.keys(output.inputs));
+    const languages = new Set(inputs.map((path) => /zod\/v4\/locales\/([^/]+)\.js$/.exec(path)?.[1]));
+    assert.deepEqual([...languages].filter((name) => name && name !== 'index'), ['en']);
+  });
+
   test('come with the notices of the libraries inside the WebAssembly file, for the same version', () => {
     const notices = readFileSync(join(ROOT, 'THIRD-PARTY.md'), 'utf8');
     assert.ok(notices.includes('`THIRD-PARTY-onnxruntime.txt`'));
