@@ -174,7 +174,7 @@ test('reads every key as the index does', () => {
   const values = [
     ' plain', ' a: b # c', '  spaced  ', ' "quoted"', ' "quoted" # comment', ' "a" and "b"', " 'it''s'", " 'open", ' "open',
     ' "tab\\t \\q \\\\ end"', ' null', ' ~', ' |', ' >-', '', ' #none', ' x#y', ' 2026-01-02', ' 2026-01-02T03:04:05Z',
-    ' 2026-01-02 3:04 +02', ' 2026-1-2', ' "2026-02-03"', ' active', ' done # x', ' dropped', ' "frozen"', ' closed', ' Ґанок, що є',
+    ' 2026-01-02 3:04 +02', ' 2026-1-2', ' "2026-02-03"', ' active', ' done # x', ' dropped', ' "frozen"', ' closed', ' Größe, ça va',
     ' [a, b]', ' [a, "b, c", \'d\'] # e', ' [a', ' [[a], {b}, c]', ' []', ' [ , a]', ' [a] b', ' ["a" x, b]', '\ttabbed',
   ];
   const keys = ['summary', 'task', 'tags', 'related', 'status', 'date', 'started', 'ticket', 'previous', 'next', 'other'];

@@ -474,10 +474,10 @@ test_budget() {
   b_doc "${s}x"; one_row "row of 501 characters is cut" "$(b_row 'aaaa…')"
   b_doc "$(rep x 453) $(rep y 10)"; one_row "cut that fills the row exactly" "$(b_row "$(rep x 453)…")"
   b_doc "$(rep x 454) $(rep y 10)"; one_row "no space early enough" "$(b_row …)"
-  b_doc "$(rep я 453) $(rep ю 10)"; one_row "characters are counted, not bytes" "$(b_row "$(rep я 453)…")"
-  s=$(rep 'п’ять ' 74)
-  b_doc "${s}п’ять ніч"; one_row "Cyrillic row that fits" "$(b_row "${s}п’ять ніч")"
-  b_doc "${s}п’ять кінець"; one_row "Cyrillic row that is cut" "$(b_row "${s}п’ять…")"
+  b_doc "$(rep é 453) $(rep ü 10)"; one_row "characters are counted, not bytes" "$(b_row "$(rep é 453)…")"
+  s=$(rep 'l’été ' 74)
+  b_doc "${s}l’été été"; one_row "accented row that fits" "$(b_row "${s}l’été été")"
+  b_doc "${s}l’été élèves"; one_row "accented row that is cut" "$(b_row "${s}l’été…")"
   b_doc "$(rep x 20000)"; one_row "20,000 characters without a space" "$(b_row …)"
   b_doc "$(rep 'abcdefghi ' 1999)needle"; one_row "20,000 characters" "$(b_row "$(rep 'abcdefghi ' 44)abcdefghi…")"
   that_not "a word past the cut is not in the index" grep -q needle "$B/index.tsv"
@@ -1015,7 +1015,7 @@ test_events_jq() {
     skip "PostToolUse routing by tool and path: jq is not installed"
     return 0
   fi
-  new_project 'events пр'
+  new_project 'events é'
   event_cwd=$project
   simple "$D" 2026-12-15-one.md
   for tool in Write Edit MultiEdit; do
@@ -1031,7 +1031,7 @@ test_events_jq() {
   post Edit .seamless/handoffs/2026-12-15-one.md; built "relative path" "$D"
   post Edit "$project/x/../.seamless//handoffs/./2026-12-15-one.md"; built "path that needs cleaning" "$D"
 
-  other="$project/під проєкт/.seamless/handoffs"
+  other="$project/sub projet é/.seamless/handoffs"
   mkdir -p "$other"
   post Write "$other/a b.md"; built "directory with spaces and UTF-8" "$other"
   above=$home/area/.seamless/handoffs
@@ -1255,7 +1255,7 @@ test_names() {
     skip "names of new handoffs: jq is not installed"
     return 0
   fi
-  new_project 'names пр'
+  new_project 'names é'
   event_cwd=$project
   rm -rf "$project/.seamless"
 
@@ -1266,7 +1266,7 @@ test_names() {
   done
   for name in queue-drain.md README.md handoff-queue-drain-2026-12-05.md 2026-12-05.md 2026-12-05-.md \
     2026-12-05--x.md 2026-12-05-.x.md 2026-12-05_x.md 2026-12-5-x.md 20261205-x.md x2026-12-05-x.md \
-    '2026-12-05-two words.md' 2026-12-05-черга.md 2026-12-05-café.md '2026-12-05-"x".md' \
+    '2026-12-05-two words.md' 2026-12-05-été.md 2026-12-05-café.md '2026-12-05-"x".md' \
     "2026-12-05-x${nl}y.md" "2026-12-05-x.md${nl}y.md" "x${nl}2026-12-05-x.md"; do
     offer "name $name" "$D/$name"
     denied "name $name" "$D/$name" "$form"
@@ -1442,7 +1442,7 @@ EOF
   event_cwd=$project
   above=$home/area/name-scope/.seamless/handoffs
   below=$project/1/2/3/4/5/.seamless/handoffs
-  scope_is "default" yes "$D" "$above" "$home/area/.seamless/handoffs" "$below" "$project/під проєкт/.seamless/handoffs"
+  scope_is "default" yes "$D" "$above" "$home/area/.seamless/handoffs" "$below" "$project/sub projet é/.seamless/handoffs"
   scope_is "default" no "$home/.seamless/handoffs" "$work/.seamless/handoffs" "$project-2/.seamless/handoffs" \
     "$project/1/2/3/4/5/6/.seamless/handoffs" "$project/handoffs" "$project/.claude/handoffs" "$D/deeper" \
     "$project/x${nl}y/.seamless/handoffs"

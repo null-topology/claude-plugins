@@ -40,7 +40,7 @@ describe('quote', () => {
   });
 
   test('leaves ordinary text alone', () => {
-    assert.equal(quote('  Use `key: value`, not "x" — наприклад, café.  '), 'Use `key: value`, not "x" — наприклад, café.');
+    assert.equal(quote('  Use `key: value`, not "x" — in a café, größer.  '), 'Use `key: value`, not "x" — in a café, größer.');
     assert.equal(quote('1 < 2, a <= b, x << 3, a -> b, <3'), '1 < 2, a <= b, x << 3, a -> b, <3');
     assert.equal(quote(''), '');
   });
@@ -192,7 +192,7 @@ describe('renderHits', () => {
 
   test('a name with other characters than letters, digits, spaces and . _ - stands in quotes', () => {
     const shown = {
-      'order-refunds': 'order-refunds', 'v1.2_b c': 'v1.2_b c', 'повторні-платежі': 'повторні-платежі',
+      'order-refunds': 'order-refunds', 'v1.2_b c': 'v1.2_b c', 'größe-再試行': 'größe-再試行',
       'a, 2020-01-01, done: /x.md': '"a, 2020-01-01, done: /x.md"', 'say "no"': `"say 'no'"`, 'a/b': '"a/b"', '(a)': '"(a)"',
     };
     for (const [task, name] of Object.entries(shown)) {
