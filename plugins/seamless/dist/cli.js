@@ -1090,6 +1090,9 @@ ${[...PRUNED].join(", ")}, and names what it cannot read.
 var REBUILD_WAIT_MS = 1e4;
 var IMPORT_SLICE_MS = 5e3;
 var settings = readSettings(process.env, process.cwd());
+process.stdout.on("error", (error) => {
+  if (error.code !== "EPIPE") throw error;
+});
 var say = (line) => void process.stdout.write(`${line}
 `);
 var count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

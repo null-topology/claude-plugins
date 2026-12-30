@@ -35,6 +35,11 @@ const IMPORT_SLICE_MS = 5000;
 
 const settings = readSettings(process.env, process.cwd());
 
+// A reader that has gone, as `head` does, ends the output but not the work.
+process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code !== 'EPIPE') throw error;
+});
+
 const say = (line: string): void => void process.stdout.write(`${line}\n`);
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 

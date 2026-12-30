@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { environment, installPlugin, run, type Result } from '../hook/plugin.ts';
@@ -49,6 +51,19 @@ test('import, status and forget', async () => {
   await says(cli(['forget', 'two/']), 0, /^2 handoffs from 2 directories forgotten/m);
   await says(cli(['forget', join(root, 'one')], { SEAMLESS_MEMORY: 'off' }), 0, /^1 handoff from 1 directory forgotten/m);
   await says(cli(['status']), 0, /, 0 handoffs$/m);
+});
+
+test('a reader that leaves early, as `head` does, neither stops the work nor brings a stack trace', async () => {
+  const { root, cli } = place();
+  const child = spawn(process.execPath, [join(plugin, 'dist/cli.js'), 'import', root], {
+    env: environment(join(root, 'home')), cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.destroy();
+  let err = '';
+  child.stderr.on('data', (chunk: Buffer) => void (err += chunk.toString()));
+  const [code] = await once(child, 'close');
+  assert.deepEqual([code, err], [0, '']);
+  await says(cli(['status']), 0, /, 3 handoffs$/m);
 });
 
 test('import takes a handoff directory itself, by name, by setting or by its index', async () => {
